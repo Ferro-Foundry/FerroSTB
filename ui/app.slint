@@ -14,6 +14,9 @@ export struct StoreItem {
     version: string,
     source: string,
     summary: string,
+    initials: string,
+    has-icon: bool,
+    icon: image,
 }
 
 component ActionButton inherits Rectangle {
@@ -302,7 +305,7 @@ export component MainWindow inherits Window {
 
     // Obtainium & Aurora Store Search State
     in-out property <string> store-query: "";
-    in-out property <int> store-source-filter: 0; // 0=All, 1=Obtainium, 2=Aurora / F-Droid
+    in-out property <int> store-source-filter: 0; // 0=All, 1=Aurora / Play, 2=Obtainium, 3=F-Droid
     in-out property <bool> store-loading: false;
     in-out property <string> store-status: "Curated Android TV essentials ready — search Obtainium (GitHub Releases) or Aurora / F-Droid, or paste any GitHub repo URL.";
     in-out property <[StoreItem]> store-results: [];
@@ -1182,16 +1185,22 @@ export component MainWindow inherits Window {
                                             clicked => { root.store-source-filter = 0; root.store-filter-changed(); }
                                         }
                                         ActionButton {
-                                            label: "Obtainium (GitHub)";
+                                            label: "Aurora / Play";
                                             variant: root.store-source-filter == 1 ? "primary" : "default";
                                             compact: true;
                                             clicked => { root.store-source-filter = 1; root.store-filter-changed(); }
                                         }
                                         ActionButton {
-                                            label: "Aurora / F-Droid";
+                                            label: "Obtainium (GitHub)";
                                             variant: root.store-source-filter == 2 ? "primary" : "default";
                                             compact: true;
                                             clicked => { root.store-source-filter = 2; root.store-filter-changed(); }
+                                        }
+                                        ActionButton {
+                                            label: "F-Droid";
+                                            variant: root.store-source-filter == 3 ? "primary" : "default";
+                                            compact: true;
+                                            clicked => { root.store-source-filter = 3; root.store-filter-changed(); }
                                         }
                                     }
                                 }
@@ -1250,7 +1259,7 @@ export component MainWindow inherits Window {
                                             }
 
                                             for app in root.store-results : Rectangle {
-                                                height: 68px;
+                                                height: 70px;
                                                 border-radius: 8px;
                                                 background: #14171f;
                                                 border-width: 1px;
@@ -1260,6 +1269,36 @@ export component MainWindow inherits Window {
                                                     padding-left: 12px;
                                                     padding-right: 10px;
                                                     spacing: 12px;
+
+                                                    // App Icon Tile (44x44px, 8px radius, real decoded icon or monogram fallback)
+                                                    Rectangle {
+                                                        width: 44px;
+                                                        height: 44px;
+                                                        y: (parent.height - self.height) / 2;
+                                                        border-radius: 8px;
+                                                        clip: true;
+                                                        background: app.source == "Obtainium" ? #1f1b38
+                                                            : app.source == "Aurora / Play" ? #13283d : #132b24;
+                                                        border-width: 1px;
+                                                        border-color: #ffffff1a;
+
+                                                        if app.has-icon : Image {
+                                                            source: app.icon;
+                                                            width: 100%;
+                                                            height: 100%;
+                                                            image-fit: cover;
+                                                        }
+
+                                                        if !app.has-icon : Text {
+                                                            text: app.initials;
+                                                            color: app.source == "Obtainium" ? #c4b5fd
+                                                                : app.source == "Aurora / Play" ? #7dd3fc : #6ee7b7;
+                                                            font-size: 14px;
+                                                            font-weight: 700;
+                                                            horizontal-alignment: center;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
 
                                                     VerticalLayout {
                                                         alignment: center;
@@ -1282,16 +1321,16 @@ export component MainWindow inherits Window {
                                                                 height: 19px;
                                                                 border-radius: 4px;
                                                                 y: (parent.height - self.height) / 2;
-                                                                background: app.source == "Obtainium" ? #1e1b33 : #132536;
+                                                                background: app.source == "Obtainium" ? #1e1b33 : app.source == "Aurora / Play" ? #132536 : #102a22;
                                                                 border-width: 1px;
-                                                                border-color: app.source == "Obtainium" ? #4c3fb5 : #264869;
+                                                                border-color: app.source == "Obtainium" ? #4c3fb5 : app.source == "Aurora / Play" ? #264869 : #1c5e48;
 
                                                                 HorizontalLayout {
                                                                     padding-left: 6px;
                                                                     padding-right: 6px;
                                                                     Text {
                                                                         text: app.source;
-                                                                        color: app.source == "Obtainium" ? #c4b5fd : #7dd3fc;
+                                                                        color: app.source == "Obtainium" ? #c4b5fd : app.source == "Aurora / Play" ? #7dd3fc : #6ee7b7;
                                                                         font-size: 10px;
                                                                         font-weight: 700;
                                                                         vertical-alignment: center;

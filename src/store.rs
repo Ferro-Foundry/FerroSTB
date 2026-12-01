@@ -1,6 +1,7 @@
 use crate::adb;
 use crate::assets;
 use serde::Deserialize;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -10,13 +11,55 @@ pub struct StoreEntry {
     pub name: String,
     pub pkg_id: String,
     pub version: String,
-    pub source: String, // "Obtainium" | "Aurora / F-Droid" | "TV Essentials"
+    pub source: String, // "Aurora / Play" | "Obtainium" | "F-Droid"
     pub summary: String,
-    /// Either a direct "https://...apk" URL or "gh:owner/repo" resolved at download time
+    pub icon_url: String,
+    pub initials: String,
+    /// Either a direct "https://...apk" URL, "gh:owner/repo", "fdroid:pkg", or "aurora:official"
     pub download_url: String,
-    pub repo_url: String,
 }
 
+// --- Aptoide v7 Public Play Catalog API (commercial & TV APKs + icons) ---
+#[derive(Deserialize)]
+struct AptoideSearchResp {
+    datalist: Option<AptoideDataList>,
+}
+
+#[derive(Deserialize)]
+struct AptoideDataList {
+    #[serde(default)]
+    list: Vec<AptoideApp>,
+}
+
+#[derive(Deserialize)]
+struct AptoideApp {
+    name: String,
+    package: String,
+    icon: Option<String>,
+    file: Option<AptoideFile>,
+    stats: Option<AptoideStats>,
+}
+
+#[derive(Deserialize)]
+struct AptoideFile {
+    vername: Option<String>,
+    path: Option<String>,
+    path_alt: Option<String>,
+    filesize: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct AptoideStats {
+    downloads: Option<u64>,
+    rating: Option<AptoideRating>,
+}
+
+#[derive(Deserialize)]
+struct AptoideRating {
+    avg: Option<f64>,
+}
+
+// --- GitHub Releases API (Obtainium source) ---
 #[derive(Deserialize)]
 struct GhSearchResp {
     #[serde(default)]
@@ -28,8 +71,13 @@ struct GhRepo {
     full_name: String,
     name: String,
     description: Option<String>,
-    html_url: String,
     stargazers_count: Option<u64>,
+    owner: Option<GhOwner>,
+}
+
+#[derive(Deserialize)]
+struct GhOwner {
+    avatar_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -45,6 +93,7 @@ struct GhAsset {
     browser_download_url: String,
 }
 
+// --- F-Droid API ---
 #[derive(Deserialize)]
 struct FdroidSearchResp {
     #[serde(default)]
@@ -76,40 +125,58 @@ struct FdroidPkgVersion {
 
 fn build_http_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .user_agent("FerroSTB/1.0.0 (AndroidTV; Obtainium-Aurora-Bridge)")
+        .user_agent("FerroSTB/1.0.0 (AndroidTV; Aurora-Obtainium-Bridge)")
         .timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| format!("HTTP client init failed: {}", e))
 }
 
+pub fn make_initials(name: &str) -> String {
+    let letters: String = name
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .filter_map(|w| w.chars().next())
+        .take(2)
+        .collect::<String>()
+        .to_ascii_uppercase();
+    if letters.is_empty() {
+        "AP".to_string()
+    } else {
+        letters
+    }
+}
+
 pub fn curated_tv_essentials() -> Vec<StoreEntry> {
     vec![
-        StoreEntry {
-            name: "Obtainium (FOSS App Updater)".to_string(),
-            pkg_id: "dev.imranr.obtainium".to_string(),
-            version: "Latest GitHub".to_string(),
-            source: "Obtainium".to_string(),
-            summary: "Install & auto-update Android apps directly from GitHub, GitLab & F-Droid releases on your STB.".to_string(),
-            download_url: "gh:ImranR98/Obtainium".to_string(),
-            repo_url: "https://github.com/ImranR98/Obtainium".to_string(),
-        },
-        StoreEntry {
-            name: "Aurora Store (Google Play Client)".to_string(),
-            pkg_id: "com.aurora.store".to_string(),
-            version: "v4.8.5".to_string(),
-            source: "Aurora / F-Droid".to_string(),
-            summary: "Open-source Play Store client with anonymous login—browse & install Play Store TV apps without Google Play Services.".to_string(),
-            download_url: "aurora:official".to_string(),
-            repo_url: "https://gitlab.com/AuroraOSS/AuroraStore".to_string(),
-        },
         StoreEntry {
             name: "SmartTube (Ad-Free YouTube TV)".to_string(),
             pkg_id: "com.teamsmart.videomanager.tv".to_string(),
             version: "Latest Stable".to_string(),
             source: "Obtainium".to_string(),
             summary: "Ad-free 4K YouTube client with SponsorBlock, AFR, and full Jio remote D-pad support.".to_string(),
+            icon_url: "https://raw.githubusercontent.com/yuliskov/SmartTube/master/smarttubetv/src/main/res/mipmap-xxxhdpi/app_icon.png".to_string(),
+            initials: "ST".to_string(),
             download_url: "gh:yuliskov/SmartTube".to_string(),
-            repo_url: "https://github.com/yuliskov/SmartTube".to_string(),
+        },
+        StoreEntry {
+            name: "Aurora Store (Play Store Client)".to_string(),
+            pkg_id: "com.aurora.store".to_string(),
+            version: "v4.8.5".to_string(),
+            source: "Aurora / Play".to_string(),
+            summary: "Open-source Play Store client with anonymous login—browse & install Play Store TV apps without Google Play Services.".to_string(),
+            icon_url: "https://f-droid.org/repo/com.aurora.store/en-US/icon.png".to_string(),
+            initials: "AU".to_string(),
+            download_url: "aurora:official".to_string(),
+        },
+        StoreEntry {
+            name: "Obtainium (FOSS App Updater)".to_string(),
+            pkg_id: "dev.imranr.obtainium".to_string(),
+            version: "Latest GitHub".to_string(),
+            source: "Obtainium".to_string(),
+            summary: "Install & auto-update Android apps directly from GitHub, GitLab & F-Droid releases on your STB.".to_string(),
+            icon_url: "https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/icon_small.png".to_string(),
+            initials: "OB".to_string(),
+            download_url: "gh:ImranR98/Obtainium".to_string(),
         },
         StoreEntry {
             name: "Projectivy Launcher (Clean TV Home)".to_string(),
@@ -117,8 +184,9 @@ pub fn curated_tv_essentials() -> Vec<StoreEntry> {
             version: "Latest GitHub".to_string(),
             source: "Obtainium".to_string(),
             summary: "Fast, customizable ad-free Android TV launcher with profiles and HDMI input shortcuts.".to_string(),
+            icon_url: "https://github.com/spocky.png?size=96".to_string(),
+            initials: "PL".to_string(),
             download_url: "gh:spocky/miproja1".to_string(),
-            repo_url: "https://github.com/spocky/miproja1".to_string(),
         },
         StoreEntry {
             name: "Nova Video Player".to_string(),
@@ -126,8 +194,9 @@ pub fn curated_tv_essentials() -> Vec<StoreEntry> {
             version: "Latest GitHub".to_string(),
             source: "Obtainium".to_string(),
             summary: "Hardware-accelerated open-source media player with SMB/DLNA network share & subtitle support.".to_string(),
+            icon_url: "https://f-droid.org/repo/org.courville.nova/en-US/icon.png".to_string(),
+            initials: "NV".to_string(),
             download_url: "gh:nova-video-player/aos-AVP".to_string(),
-            repo_url: "https://github.com/nova-video-player/aos-AVP".to_string(),
         },
         StoreEntry {
             name: "LocalSend (LAN File & APK Transfer)".to_string(),
@@ -135,8 +204,9 @@ pub fn curated_tv_essentials() -> Vec<StoreEntry> {
             version: "Latest GitHub".to_string(),
             source: "Obtainium".to_string(),
             summary: "Send APKs, movies, and photos from your phone or PC to the Jio STB over local Wi-Fi.".to_string(),
+            icon_url: "https://f-droid.org/repo/org.localsend.localsend_app/en-US/icon.png".to_string(),
+            initials: "LS".to_string(),
             download_url: "gh:localsend/localsend".to_string(),
-            repo_url: "https://github.com/localsend/localsend".to_string(),
         },
         StoreEntry {
             name: "NewPipe (Lightweight YouTube)".to_string(),
@@ -144,8 +214,9 @@ pub fn curated_tv_essentials() -> Vec<StoreEntry> {
             version: "Latest GitHub".to_string(),
             source: "Obtainium".to_string(),
             summary: "Lightweight privacy-friendly YouTube & PeerTube player without Google dependencies.".to_string(),
+            icon_url: "https://f-droid.org/repo/org.schabi.newpipe/en-US/icon.png".to_string(),
+            initials: "NP".to_string(),
             download_url: "gh:TeamNewPipe/NewPipe".to_string(),
-            repo_url: "https://github.com/TeamNewPipe/NewPipe".to_string(),
         },
         StoreEntry {
             name: "Kodi Media Center".to_string(),
@@ -153,24 +224,29 @@ pub fn curated_tv_essentials() -> Vec<StoreEntry> {
             version: "Latest GitHub".to_string(),
             source: "Obtainium".to_string(),
             summary: "Full-featured 10-foot home theater hub for local media, IPTV, and streaming add-ons.".to_string(),
+            icon_url: "https://f-droid.org/repo/org.xbmc.kodi/en-US/icon.png".to_string(),
+            initials: "KO".to_string(),
             download_url: "gh:xbmc/xbmc".to_string(),
-            repo_url: "https://github.com/xbmc/xbmc".to_string(),
         },
         StoreEntry {
             name: "F-Droid Official Client".to_string(),
             pkg_id: "org.fdroid.fdroid".to_string(),
             version: "Official Release".to_string(),
-            source: "Aurora / F-Droid".to_string(),
+            source: "F-Droid".to_string(),
             summary: "Free and Open Source Android app repository client.".to_string(),
+            icon_url: "https://f-droid.org/repo/org.fdroid.fdroid/en-US/icon.png".to_string(),
+            initials: "FD".to_string(),
             download_url: "https://f-droid.org/F-Droid.apk".to_string(),
-            repo_url: "https://f-droid.org".to_string(),
         },
     ]
 }
 
 fn extract_github_slug(input: &str) -> Option<String> {
     let trimmed = input.trim().trim_end_matches('/');
-    if let Some(rest) = trimmed.strip_prefix("https://github.com/").or_else(|| trimmed.strip_prefix("http://github.com/")) {
+    if let Some(rest) = trimmed
+        .strip_prefix("https://github.com/")
+        .or_else(|| trimmed.strip_prefix("http://github.com/"))
+    {
         let parts: Vec<&str> = rest.split('/').collect();
         if parts.len() >= 2 && !parts[0].is_empty() && !parts[1].is_empty() {
             return Some(format!("{}/{}", parts[0], parts[1]));
@@ -193,44 +269,56 @@ pub async fn search_catalog(query: &str) -> Result<Vec<StoreEntry>, String> {
 
     let client = build_http_client()?;
     let mut results: Vec<StoreEntry> = Vec::new();
+    let mut seen_pkgs: HashSet<String> = HashSet::new();
     let q_low = q.to_ascii_lowercase();
 
-    // Pin Aurora Store / Obtainium if searched directly
+    // Direct Obtainium-style GitHub repo URL or owner/repo input
+    if let Some(slug) = extract_github_slug(q) {
+        let owner = slug.split('/').next().unwrap_or("");
+        let repo_name = slug.split('/').nth(1).unwrap_or(&slug).to_string();
+        return Ok(vec![StoreEntry {
+            initials: make_initials(&repo_name),
+            name: format!("{} (GitHub Release)", repo_name),
+            pkg_id: slug.clone(),
+            version: "Latest Release".to_string(),
+            source: "Obtainium".to_string(),
+            summary: format!("Fetch latest APK asset directly from https://github.com/{}", slug),
+            icon_url: format!("https://github.com/{}.png?size=96", owner),
+            download_url: format!("gh:{}", slug),
+        }]);
+    }
+
+    // Match curated essentials first if directly queried
     for item in curated_tv_essentials() {
         if item.name.to_ascii_lowercase().contains(&q_low)
             || item.pkg_id.to_ascii_lowercase().contains(&q_low)
-            || item.summary.to_ascii_lowercase().contains(&q_low)
         {
+            seen_pkgs.insert(item.pkg_id.clone());
             results.push(item);
         }
     }
 
-    // Direct Obtainium-style GitHub repo URL or owner/repo input
-    if let Some(slug) = extract_github_slug(q) {
-        let repo_name = slug.split('/').nth(1).unwrap_or(&slug).to_string();
-        results.insert(
-            0,
-            StoreEntry {
-                name: format!("{} (Direct GitHub Repo)", repo_name),
-                pkg_id: slug.clone(),
-                version: "Latest Release".to_string(),
-                source: "Obtainium".to_string(),
-                summary: format!("Fetch latest APK asset directly from https://github.com/{}", slug),
-                download_url: format!("gh:{}", slug),
-                repo_url: format!("https://github.com/{}", slug),
-            },
-        );
-        return Ok(results);
-    }
+    // Search all 3 catalogs concurrently:
+    // 1. Aurora / Play Catalog (commercial + TV apps like Netflix, Prime Video, JioCinema, Hotstar, Spotify, VLC)
+    // 2. Obtainium / GitHub Releases
+    // 3. F-Droid FOSS catalog
+    let (play_res, gh_res, fd_res) = tokio::join!(
+        search_aurora_play_catalog(&client, q),
+        search_obtainium_github(&client, q),
+        search_fdroid_catalog(&client, q),
+    );
 
-    // Run Obtainium (GitHub Releases) and Aurora/F-Droid searches concurrently
-    let gh_fut = search_obtainium_github(&client, q);
-    let fd_fut = search_aurora_fdroid(&client, q);
-    let (gh_res, fd_res) = tokio::join!(gh_fut, fd_fut);
+    if let Ok(play_items) = play_res {
+        for item in play_items {
+            if seen_pkgs.insert(item.pkg_id.clone()) {
+                results.push(item);
+            }
+        }
+    }
 
     if let Ok(gh_items) = gh_res {
         for item in gh_items {
-            if !results.iter().any(|r| r.download_url == item.download_url) {
+            if seen_pkgs.insert(item.pkg_id.clone()) {
                 results.push(item);
             }
         }
@@ -238,17 +326,100 @@ pub async fn search_catalog(query: &str) -> Result<Vec<StoreEntry>, String> {
 
     if let Ok(fd_items) = fd_res {
         for item in fd_items {
-            if !results.iter().any(|r| r.pkg_id == item.pkg_id) {
+            if seen_pkgs.insert(item.pkg_id.clone()) {
                 results.push(item);
             }
         }
     }
 
     if results.is_empty() {
-        Err(format!("No APK packages found for '{}'. Try another keyword or paste a GitHub repo URL.", q))
+        Err(format!(
+            "No APKs found for '{}'. Try a broader app name or paste a GitHub repo URL (owner/repo).",
+            q
+        ))
     } else {
         Ok(results)
     }
+}
+
+fn format_downloads(dl: u64) -> String {
+    if dl >= 1_000_000_000 {
+        format!("{:.1}B+ downloads", dl as f64 / 1_000_000_000.0)
+    } else if dl >= 1_000_000 {
+        format!("{}M+ downloads", dl / 1_000_000)
+    } else if dl >= 1_000 {
+        format!("{}K+ downloads", dl / 1_000)
+    } else if dl > 0 {
+        format!("{} downloads", dl)
+    } else {
+        "Android APK".to_string()
+    }
+}
+
+async fn search_aurora_play_catalog(client: &reqwest::Client, query: &str) -> Result<Vec<StoreEntry>, String> {
+    let resp = client
+        .get("https://ws75.aptoide.com/api/7/apps/search")
+        .query(&[("query", query), ("limit", "14")])
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Play catalog HTTP {}", resp.status()));
+    }
+
+    let body: AptoideSearchResp = resp.json().await.map_err(|e| e.to_string())?;
+    let list = body.datalist.map(|d| d.list).unwrap_or_default();
+    let mut out = Vec::new();
+
+    for app in list {
+        let Some(file) = app.file else { continue };
+        let apk_url = file
+            .path
+            .filter(|u| u.starts_with("http"))
+            .or_else(|| file.path_alt.filter(|u| u.starts_with("http")));
+        let Some(direct_apk) = apk_url else { continue };
+
+        let ver = file.vername.unwrap_or_else(|| "Latest".to_string());
+        let size_mb = file
+            .filesize
+            .map(|b| format!("{:.1} MB", b as f64 / (1024.0 * 1024.0)))
+            .unwrap_or_default();
+
+        let dl_str = app
+            .stats
+            .as_ref()
+            .and_then(|s| s.downloads)
+            .map(format_downloads)
+            .unwrap_or_else(|| "Play Catalog APK".to_string());
+        let rating_str = app
+            .stats
+            .as_ref()
+            .and_then(|s| s.rating.as_ref())
+            .and_then(|r| r.avg)
+            .filter(|&r| r > 0.0)
+            .map(|r| format!(" · ★ {:.1}", r))
+            .unwrap_or_default();
+
+        let summary = if size_mb.is_empty() {
+            format!("v{} · {}{}", ver, dl_str, rating_str)
+        } else {
+            format!("v{} · {} · {}{}", ver, size_mb, dl_str, rating_str)
+        };
+
+        out.push(StoreEntry {
+            initials: make_initials(&app.name),
+            name: app.name,
+            pkg_id: app.package,
+            version: format!("v{}", ver),
+            source: "Aurora / Play".to_string(),
+            summary,
+            icon_url: app.icon.unwrap_or_default(),
+            download_url: direct_apk,
+        });
+    }
+
+    Ok(out)
 }
 
 async fn search_obtainium_github(client: &reqwest::Client, query: &str) -> Result<Vec<StoreEntry>, String> {
@@ -257,7 +428,7 @@ async fn search_obtainium_github(client: &reqwest::Client, query: &str) -> Resul
         .query(&[
             ("q", format!("{} android apk", query)),
             ("sort", "stars".to_string()),
-            ("per_page", "8".to_string()),
+            ("per_page", "6".to_string()),
         ])
         .send()
         .await
@@ -273,21 +444,26 @@ async fn search_obtainium_github(client: &reqwest::Client, query: &str) -> Resul
         let stars = repo.stargazers_count.unwrap_or(0);
         let desc = repo
             .description
-            .unwrap_or_else(|| "GitHub Android release tracked via Obtainium source".to_string());
+            .unwrap_or_else(|| "GitHub Android release tracked via Obtainium".to_string());
+        let avatar = repo
+            .owner
+            .and_then(|o| o.avatar_url)
+            .unwrap_or_default();
         out.push(StoreEntry {
+            initials: make_initials(&repo.name),
             name: format!("{} ({}★)", repo.name, stars),
             pkg_id: repo.full_name.clone(),
             version: "GitHub Release".to_string(),
             source: "Obtainium".to_string(),
             summary: desc,
+            icon_url: avatar,
             download_url: format!("gh:{}", repo.full_name),
-            repo_url: repo.html_url,
         });
     }
     Ok(out)
 }
 
-async fn search_aurora_fdroid(client: &reqwest::Client, query: &str) -> Result<Vec<StoreEntry>, String> {
+async fn search_fdroid_catalog(client: &reqwest::Client, query: &str) -> Result<Vec<StoreEntry>, String> {
     let resp = client
         .get("https://search.f-droid.org/api/search_apps")
         .query(&[("q", query)])
@@ -302,7 +478,7 @@ async fn search_aurora_fdroid(client: &reqwest::Client, query: &str) -> Result<V
     let data: FdroidSearchResp = resp.json().await.map_err(|e| e.to_string())?;
     let mut out = Vec::new();
 
-    for app in data.apps.into_iter().take(10) {
+    for app in data.apps.into_iter().take(6) {
         let pkg_id = app
             .url
             .trim_end_matches('/')
@@ -315,17 +491,64 @@ async fn search_aurora_fdroid(client: &reqwest::Client, query: &str) -> Result<V
             continue;
         }
         out.push(StoreEntry {
+            initials: make_initials(&app.name),
             name: app.name,
             pkg_id: pkg_id.clone(),
-            version: "F-Droid / Aurora".to_string(),
-            source: "Aurora / F-Droid".to_string(),
+            version: "F-Droid".to_string(),
+            source: "F-Droid".to_string(),
             summary: app.summary.unwrap_or_else(|| "Open-source Android APK package".to_string()),
+            icon_url: format!("https://f-droid.org/repo/{}/en-US/icon.png", pkg_id),
             download_url: format!("fdroid:{}", pkg_id),
-            repo_url: app.url,
         });
     }
 
     Ok(out)
+}
+
+/// Fetches an app icon from URL, resizes to 64x64 RGBA8, and returns raw RGBA bytes.
+pub async fn fetch_icon_rgba(icon_url: &str) -> Option<(Vec<u8>, u32, u32)> {
+    let url = icon_url.trim();
+    if url.is_empty() || !url.starts_with("http") {
+        return None;
+    }
+    let client = reqwest::Client::builder()
+        .user_agent("FerroSTB/1.0.0")
+        .timeout(Duration::from_secs(8))
+        .build()
+        .ok()?;
+
+    let mut bytes = match client.get(url).send().await {
+        Ok(r) if r.status().is_success() => r.bytes().await.ok()?,
+        _ => {
+            // Fallback for F-Droid locale path (/en-US/icon.png -> /en/icon.png)
+            if url.contains("/en-US/icon.png") {
+                let alt = url.replace("/en-US/icon.png", "/en/icon.png");
+                let r = client.get(&alt).send().await.ok()?;
+                if !r.status().is_success() {
+                    return None;
+                }
+                r.bytes().await.ok()?
+            } else {
+                return None;
+            }
+        }
+    };
+
+    if bytes.is_empty() {
+        return None;
+    }
+    let raw_vec = std::mem::take(&mut bytes).to_vec();
+    tokio::task::spawn_blocking(move || {
+        let img = image::load_from_memory(&raw_vec).ok()?;
+        let resized = img
+            .resize_exact(64, 64, image::imageops::FilterType::Triangle)
+            .to_rgba8();
+        let (w, h) = resized.dimensions();
+        Some((resized.into_raw(), w, h))
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 fn score_apk_asset(filename: &str, stb_abi: &str) -> i32 {
@@ -334,11 +557,12 @@ fn score_apk_asset(filename: &str, stb_abi: &str) -> i32 {
         return -10_000;
     }
     let mut score = 100;
-    // Penalize x86/x86_64 builds since Jio STBs run ARM (armeabi-v7a / arm64-v8a)
     if low.contains("x86") {
         score -= 500;
     }
-    if low.contains("universal") || (!low.contains("arm64") && !low.contains("armeabi") && !low.contains("v7a") && !low.contains("v8a")) {
+    if low.contains("universal")
+        || (!low.contains("arm64") && !low.contains("armeabi") && !low.contains("v7a") && !low.contains("v8a"))
+    {
         score += 40;
     }
     if stb_abi.contains("arm64") && (low.contains("arm64") || low.contains("v8a")) {
@@ -409,7 +633,6 @@ pub async fn download_store_apk(entry: &StoreEntry, stb_abi: &str) -> Result<Pat
     } else if let Some(pkg_id) = entry.download_url.strip_prefix("fdroid:") {
         resolve_fdroid_apk_url(&client, pkg_id).await?
     } else if entry.download_url == "aurora:official" {
-        // Try AuroraOSS official APK first, fall back to F-Droid repo if mirror is busy
         match client
             .get("https://www.auroraoss.com/files/AuroraStore/Release/AuroraStore-4.8.5.apk")
             .send()
@@ -427,8 +650,8 @@ pub async fn download_store_apk(entry: &StoreEntry, stb_abi: &str) -> Result<Pat
             .split('/')
             .last()
             .filter(|s| s.ends_with(".apk"))
-            .unwrap_or("app.apk")
-            .to_string();
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| format!("{}.apk", entry.pkg_id));
         (entry.download_url.clone(), fname)
     };
 

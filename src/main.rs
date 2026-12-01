@@ -18,6 +18,8 @@ use slint::{
     SharedString, Timer, TimerMode, VecModel, Weak,
 };
 use std::path::PathBuf;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -101,26 +103,83 @@ fn populate_lan_ips(ui: &MainWindow, state: &Arc<AppState>) {
     ui.set_lan_ip_options(ModelRc::new(VecModel::from(labels)));
 }
 
-fn apply_store_filter(ui: &MainWindow, entries: &[store::StoreEntry]) {
+type IconCache = HashMap<String, (Vec<u8>, u32, u32)>;
+
+fn apply_store_filter(ui: &MainWindow, entries: &[store::StoreEntry], icons: &IconCache) {
     let src_filter = ui.get_store_source_filter();
     let items: Vec<StoreItem> = entries
         .iter()
         .enumerate()
         .filter(|(_, e)| match src_filter {
-            1 => e.source == "Obtainium",
-            2 => e.source == "Aurora / F-Droid",
+            1 => e.source == "Aurora / Play",
+            2 => e.source == "Obtainium",
+            3 => e.source == "F-Droid",
             _ => true,
         })
-        .map(|(idx, e)| StoreItem {
-            index: idx as i32,
-            name: e.name.clone().into(),
-            pkg_id: e.pkg_id.clone().into(),
-            version: e.version.clone().into(),
-            source: e.source.clone().into(),
-            summary: e.summary.clone().into(),
+        .map(|(idx, e)| {
+            let (has_icon, icon) = if let Some((raw, w, h)) = icons.get(&e.icon_url) {
+                let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(raw, *w, *h);
+                (true, Image::from_rgba8(buf))
+            } else {
+                (false, Image::default())
+            };
+            StoreItem {
+                index: idx as i32,
+                name: e.name.clone().into(),
+                pkg_id: e.pkg_id.clone().into(),
+                version: e.version.clone().into(),
+                source: e.source.clone().into(),
+                summary: e.summary.clone().into(),
+                initials: e.initials.clone().into(),
+                has_icon,
+                icon,
+            }
         })
         .collect();
     ui.set_store_results(ModelRc::new(VecModel::from(items)));
+}
+
+fn spawn_icon_loaders(
+    rt: &Arc<tokio::runtime::Runtime>,
+    entries: &[store::StoreEntry],
+    store_cache: &Arc<Mutex<Vec<store::StoreEntry>>>,
+    icon_cache: &Arc<Mutex<IconCache>>,
+    search_gen: &Arc<AtomicU64>,
+    gen_id: u64,
+    ui_weak: &Weak<MainWindow>,
+) {
+    for entry in entries {
+        let url = entry.icon_url.clone();
+        if url.is_empty() {
+            continue;
+        }
+        if let Ok(ic) = icon_cache.lock() {
+            if ic.contains_key(&url) {
+                continue;
+            }
+        }
+        let s_cache = store_cache.clone();
+        let i_cache = icon_cache.clone();
+        let gen_ref = search_gen.clone();
+        let weak = ui_weak.clone();
+
+        rt.spawn(async move {
+            let Some(rgba) = store::fetch_icon_rgba(&url).await else {
+                return;
+            };
+            if let Ok(mut ic) = i_cache.lock() {
+                ic.insert(url, rgba);
+            }
+            if gen_ref.load(Ordering::SeqCst) != gen_id {
+                return;
+            }
+            let _ = weak.upgrade_in_event_loop(move |u| {
+                if let (Ok(list), Ok(ic)) = (s_cache.lock(), i_cache.lock()) {
+                    apply_store_filter(&u, &list, &ic);
+                }
+            });
+        });
+    }
 }
 
 fn apply_package_filter(ui: &MainWindow, all_pkgs: &[adb::PackageEntry]) {
@@ -205,16 +264,20 @@ fn main() -> Result<()> {
         auto_target.clone(),
     ));
     let pkgs_cache: Arc<Mutex<Vec<adb::PackageEntry>>> = Arc::new(Mutex::new(Vec::new()));
+    let initial_store = store::curated_tv_essentials();
     let store_cache: Arc<Mutex<Vec<store::StoreEntry>>> =
-        Arc::new(Mutex::new(store::curated_tv_essentials()));
+        Arc::new(Mutex::new(initial_store.clone()));
+    let icon_cache: Arc<Mutex<IconCache>> = Arc::new(Mutex::new(HashMap::new()));
+    let search_gen = Arc::new(AtomicU64::new(1));
 
     let ui = MainWindow::new()?;
     populate_lan_ips(&ui, &state);
     ui.set_jhs_cert_ready(jhs_ready);
     ui.set_jhs_cert_source(jhs_src.into());
-    if let Ok(list) = store_cache.lock() {
-        apply_store_filter(&ui, &list);
+    if let (Ok(list), Ok(ic)) = (store_cache.lock(), icon_cache.lock()) {
+        apply_store_filter(&ui, &list, &ic);
     }
+    spawn_icon_loaders(&rt, &initial_store, &store_cache, &icon_cache, &search_gen, 1, &ui.as_weak());
     if let Some(ref t) = auto_target {
         ui.set_stb_connected(true);
         ui.set_active_target(t.clone().into());
@@ -367,22 +430,29 @@ fn main() -> Result<()> {
         });
     }
 
-    // Obtainium & Aurora Store Search / Download / Sideload
+    // Obtainium & Aurora / Play Store Search / Download / Sideload
     {
         let rt_c = rt.clone();
         let s_cache = store_cache.clone();
+        let i_cache = icon_cache.clone();
+        let gen_ref = search_gen.clone();
         let weak = ui.as_weak();
         ui.on_store_search(move |query| {
             let q_s = query.trim().to_string();
+            let next_gen = gen_ref.fetch_add(1, Ordering::SeqCst) + 1;
             let weak_c = weak.clone();
             let cache_c = s_cache.clone();
+            let icon_c = i_cache.clone();
+            let gen_c = gen_ref.clone();
+            let rt_icons = rt_c.clone();
+
             let _ = weak.upgrade_in_event_loop(move |u| {
                 u.set_store_loading(true);
                 u.set_store_status(
                     if q_s.is_empty() {
                         "Loading curated Android TV essentials...".to_string()
                     } else {
-                        format!("Searching Obtainium (GitHub Releases) & Aurora / F-Droid for '{}'...", q_s)
+                        format!("Searching Aurora / Play Catalog, Obtainium & F-Droid for '{}'...", q_s)
                     }
                     .into(),
                 );
@@ -398,10 +468,13 @@ fn main() -> Result<()> {
                             if let Ok(mut guard) = cache_c.lock() {
                                 *guard = list.clone();
                             }
-                            apply_store_filter(&u, &list);
+                            if let Ok(ic) = icon_c.lock() {
+                                apply_store_filter(&u, &list, &ic);
+                            }
                             u.set_store_status(
-                                format!("Showing {} package(s) from Obtainium & Aurora / F-Droid.", count).into(),
+                                format!("Found {} package(s) across Aurora / Play, Obtainium & F-Droid.", count).into(),
                             );
+                            spawn_icon_loaders(&rt_icons, &list, &cache_c, &icon_c, &gen_c, next_gen, &u.as_weak());
                         }
                         Err(err) => {
                             u.set_store_status(err.into());
@@ -413,10 +486,11 @@ fn main() -> Result<()> {
     }
     {
         let s_cache = store_cache.clone();
+        let i_cache = icon_cache.clone();
         let weak = ui.as_weak();
         ui.on_store_filter_changed(move || {
-            if let (Some(u), Ok(list)) = (weak.upgrade(), s_cache.lock()) {
-                apply_store_filter(&u, &list);
+            if let (Some(u), Ok(list), Ok(ic)) = (weak.upgrade(), s_cache.lock(), i_cache.lock()) {
+                apply_store_filter(&u, &list, &ic);
             }
         });
     }
