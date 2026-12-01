@@ -154,6 +154,28 @@ pub fn make_initials(name: &str) -> String {
 pub fn curated_tv_essentials() -> Vec<StoreEntry> {
     vec![
         StoreEntry {
+            name: "Nuvio TV (Official Android TV)".to_string(),
+            pkg_id: "com.nuvio.tv".to_string(),
+            version: "Latest GitHub".to_string(),
+            source: "Obtainium".to_string(),
+            summary: "Official open-source Nuvio Android TV streaming hub with Stremio add-ons, Trakt sync & ExoPlayer/MPV.".to_string(),
+            icon_url: "https://github.com/NuvioMedia.png?size=96".to_string(),
+            initials: "NU".to_string(),
+            download_url: "gh:NuvioMedia/NuvioTV".to_string(),
+            fallback_urls: vec![],
+        },
+        StoreEntry {
+            name: "Nuvio Mobile (Phone / Tablet APK)".to_string(),
+            pkg_id: "com.nuvio.mobile".to_string(),
+            version: "Latest GitHub".to_string(),
+            source: "Obtainium".to_string(),
+            summary: "Official Nuvio mobile/tablet client from NuvioMedia/NuvioMobile GitHub releases.".to_string(),
+            icon_url: "https://github.com/NuvioMedia.png?size=96".to_string(),
+            initials: "NM".to_string(),
+            download_url: "gh:NuvioMedia/NuvioMobile".to_string(),
+            fallback_urls: vec![],
+        },
+        StoreEntry {
             name: "SmartTube (Ad-Free YouTube TV)".to_string(),
             pkg_id: "com.teamsmart.videomanager.tv".to_string(),
             version: "Latest Stable".to_string(),
@@ -454,9 +476,9 @@ async fn search_obtainium_github(client: &reqwest::Client, query: &str) -> Resul
     let resp = client
         .get("https://api.github.com/search/repositories")
         .query(&[
-            ("q", format!("{} android apk", query)),
+            ("q", format!("{} android", query)),
             ("sort", "stars".to_string()),
-            ("per_page", "6".to_string()),
+            ("per_page", "10".to_string()),
         ])
         .send()
         .await

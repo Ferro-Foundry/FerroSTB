@@ -15,3 +15,5 @@ generate_docs.py
 update_repo.py
 upgrade_ferrostb.py
 add_macos_support.py
+!assets/ferrostb.ico
+fix_nuvio_and_exe_icon.py
