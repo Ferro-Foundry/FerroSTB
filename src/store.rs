@@ -622,11 +622,20 @@ async fn resolve_fdroid_apk_url(client: &reqwest::Client, pkg_id: &str) -> Resul
     Ok((apk_url, filename))
 }
 
-pub async fn download_store_apk(entry: &StoreEntry, stb_abi: &str) -> Result<PathBuf, String> {
+pub async fn download_store_apk<F>(
+    entry: &StoreEntry,
+    stb_abi: &str,
+    mut on_progress: F,
+) -> Result<PathBuf, String>
+where
+    F: FnMut(f32, String),
+{
     let client = build_http_client()?;
     let runtime = assets::extract_adb_only().map_err(|e| e.to_string())?;
     let dl_dir = runtime.join("store_downloads");
     fs::create_dir_all(&dl_dir).map_err(|e| e.to_string())?;
+
+    on_progress(0.06, format!("Resolving download link for {}...", entry.name));
 
     let (direct_url, filename) = if let Some(slug) = entry.download_url.strip_prefix("gh:") {
         resolve_github_apk_url(&client, slug, stb_abi).await?
@@ -661,7 +670,7 @@ pub async fn download_store_apk(entry: &StoreEntry, stb_abi: &str) -> Result<Pat
         .collect();
     let dest = dl_dir.join(safe_name);
 
-    let resp = client
+    let mut resp = client
         .get(&direct_url)
         .send()
         .await
@@ -671,16 +680,51 @@ pub async fn download_store_apk(entry: &StoreEntry, stb_abi: &str) -> Result<Pat
         return Err(format!("APK server returned HTTP {} for {}", resp.status(), direct_url));
     }
 
-    let bytes = resp.bytes().await.map_err(|e| format!("Failed reading APK stream: {}", e))?;
-    if bytes.len() < 4096 {
+    let total_bytes = resp.content_length().unwrap_or(0);
+    let mut downloaded: Vec<u8> = Vec::with_capacity(total_bytes.min(128 * 1024 * 1024) as usize);
+    let mut last_reported: usize = 0;
+
+    on_progress(0.10, format!("Downloading {}...", entry.name));
+
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Failed reading APK stream: {}", e))?
+    {
+        downloaded.extend_from_slice(&chunk);
+        if downloaded.len() - last_reported >= 65_536 || (total_bytes > 0 && downloaded.len() as u64 >= total_bytes) {
+            last_reported = downloaded.len();
+            let dl_mb = downloaded.len() as f64 / (1024.0 * 1024.0);
+            if total_bytes > 0 {
+                let ratio = (downloaded.len() as f32 / total_bytes as f32).clamp(0.0, 1.0);
+                let tot_mb = total_bytes as f64 / (1024.0 * 1024.0);
+                let pct = (ratio * 100.0).round() as u32;
+                on_progress(
+                    0.10 + ratio * 0.72,
+                    format!("Downloading {} — {:.1} / {:.1} MB ({}%)", entry.name, dl_mb, tot_mb, pct),
+                );
+            } else {
+                on_progress(0.45, format!("Downloading {} — {:.1} MB", entry.name, dl_mb));
+            }
+        }
+    }
+
+    if downloaded.len() < 4096 {
         return Err("Downloaded file was too small to be a valid APK".to_string());
     }
 
-    fs::write(&dest, &bytes).map_err(|e| format!("Failed writing APK to disk: {}", e))?;
+    fs::write(&dest, &downloaded).map_err(|e| format!("Failed writing APK to disk: {}", e))?;
     Ok(dest)
 }
 
-pub async fn download_and_sideload(entry: StoreEntry, target: String) -> Result<String, String> {
+pub async fn download_and_sideload<F>(
+    entry: StoreEntry,
+    target: String,
+    mut on_progress: F,
+) -> Result<String, String>
+where
+    F: FnMut(f32, String),
+{
     let target_c = target.clone();
     let stb_abi = tokio::task::spawn_blocking(move || {
         assets::extract_adb_only()
@@ -691,17 +735,25 @@ pub async fn download_and_sideload(entry: StoreEntry, target: String) -> Result<
     .await
     .unwrap_or_else(|_| "armeabi-v7a".to_string());
 
-    let apk_path = download_store_apk(&entry, &stb_abi).await?;
+    let apk_path = download_store_apk(&entry, &stb_abi, |p, msg| on_progress(p, msg)).await?;
     let app_name = entry.name.clone();
 
-    tokio::task::spawn_blocking(move || {
+    on_progress(
+        0.86,
+        format!("Pushing & installing {} onto {} via wireless ADB...", app_name, target),
+    );
+
+    let res = tokio::task::spawn_blocking(move || {
         let dir = assets::extract_adb_only().map_err(|e| e.to_string())?;
         let adb_bin = assets::adb_bin_path(&dir);
         adb::install_apk_file(&adb_bin, &target, &apk_path)
-            .map(|_| format!("Downloaded & installed {} onto {}", app_name, target))
+            .map(|_| format!("Installed {} onto {}", app_name, target))
     })
     .await
-    .unwrap_or_else(|e| Err(e.to_string()))
+    .unwrap_or_else(|e| Err(e.to_string()))?;
+
+    on_progress(1.0, res.clone());
+    Ok(res)
 }
 
 pub fn save_to_downloads_folder(src_apk: &Path) -> Result<PathBuf, String> {

@@ -519,23 +519,40 @@ fn main() -> Result<()> {
             let p_cache_c = p_cache.clone();
 
             let _ = weak.upgrade_in_event_loop(move |u| {
-                u.set_store_status(format!("Downloading & sideloading {} to {}...", app_name, target).into());
+                u.set_store_busy(true);
+                u.set_store_progress(0.04);
+                u.set_store_status(format!("Starting download for {}...", app_name).into());
             });
             show_toast(&weak, format!("Downloading {}...", app_entry.name));
 
             let target_run = st.active_target().unwrap_or_default();
+            let weak_prog = weak_c.clone();
             rt_c.spawn(async move {
-                let res = store::download_and_sideload(app_entry, target_run).await;
+                let res = store::download_and_sideload(app_entry, target_run, move |prog, msg| {
+                    let _ = weak_prog.upgrade_in_event_loop(move |u| {
+                        u.set_store_progress(prog);
+                        u.set_store_status(msg.into());
+                    });
+                })
+                .await;
                 match res {
                     Ok(msg) => {
                         let m_c = msg.clone();
-                        let _ = weak_c.upgrade_in_event_loop(move |u| u.set_store_status(m_c.into()));
+                        let _ = weak_c.upgrade_in_event_loop(move |u| {
+                            u.set_store_busy(false);
+                            u.set_store_progress(1.0);
+                            u.set_store_status(m_c.into());
+                        });
                         show_toast(&weak_c, msg);
                         trigger_refresh_packages(&rt_inner, &st_c, &p_cache_c, &weak_c);
                     }
                     Err(e) => {
                         let e_c = e.clone();
-                        let _ = weak_c.upgrade_in_event_loop(move |u| u.set_store_status(e_c.into()));
+                        let _ = weak_c.upgrade_in_event_loop(move |u| {
+                            u.set_store_busy(false);
+                            u.set_store_progress(0.0);
+                            u.set_store_status(e_c.into());
+                        });
                         show_toast(&weak_c, e);
                     }
                 }
@@ -555,21 +572,39 @@ fn main() -> Result<()> {
                 return;
             };
             let weak_c = weak.clone();
+            let weak_prog = weak.clone();
+            let _ = weak.upgrade_in_event_loop(|u| {
+                u.set_store_busy(true);
+                u.set_store_progress(0.04);
+            });
             show_toast(&weak, format!("Downloading {} APK...", app_entry.name));
             rt_c.spawn(async move {
-                let res = store::download_store_apk(&app_entry, "armeabi-v7a")
-                    .await
-                    .and_then(|p| store::save_to_downloads_folder(&p));
+                let res = store::download_store_apk(&app_entry, "armeabi-v7a", move |prog, msg| {
+                    let _ = weak_prog.upgrade_in_event_loop(move |u| {
+                        u.set_store_progress(prog);
+                        u.set_store_status(msg.into());
+                    });
+                })
+                .await
+                .and_then(|p| store::save_to_downloads_folder(&p));
                 match res {
                     Ok(saved) => {
                         let msg = format!("Saved APK to {}", saved.display());
                         let m_c = msg.clone();
-                        let _ = weak_c.upgrade_in_event_loop(move |u| u.set_store_status(m_c.into()));
+                        let _ = weak_c.upgrade_in_event_loop(move |u| {
+                            u.set_store_busy(false);
+                            u.set_store_progress(1.0);
+                            u.set_store_status(m_c.into());
+                        });
                         show_toast(&weak_c, msg);
                     }
                     Err(e) => {
                         let e_c = e.clone();
-                        let _ = weak_c.upgrade_in_event_loop(move |u| u.set_store_status(e_c.into()));
+                        let _ = weak_c.upgrade_in_event_loop(move |u| {
+                            u.set_store_busy(false);
+                            u.set_store_progress(0.0);
+                            u.set_store_status(e_c.into());
+                        });
                         show_toast(&weak_c, e);
                     }
                 }

@@ -307,6 +307,8 @@ export component MainWindow inherits Window {
     in-out property <string> store-query: "";
     in-out property <int> store-source-filter: 0; // 0=All, 1=Aurora / Play, 2=Obtainium, 3=F-Droid
     in-out property <bool> store-loading: false;
+    in-out property <bool> store-busy: false;
+    in-out property <float> store-progress: 0.0;
     in-out property <string> store-status: "Curated Android TV essentials ready — search Obtainium (GitHub Releases) or Aurora / F-Droid, or paste any GitHub repo URL.";
     in-out property <[StoreItem]> store-results: [];
 
@@ -1232,9 +1234,26 @@ export component MainWindow inherits Window {
 
                                 Text {
                                     text: root.store-status;
-                                    color: #9ca3af;
+                                    color: root.store-busy ? #c4b5fd : #9ca3af;
                                     font-size: 12px;
+                                    font-weight: root.store-busy ? 600 : 400;
                                     wrap: word-wrap;
+                                }
+
+                                if root.store-busy : Rectangle {
+                                    height: 6px;
+                                    border-radius: 3px;
+                                    background: #1b1f2b;
+                                    clip: true;
+
+                                    Rectangle {
+                                        x: 0px;
+                                        y: 0px;
+                                        height: 100%;
+                                        width: parent.width * Math.clamp(root.store-progress, 0.04, 1.0);
+                                        border-radius: 3px;
+                                        background: #7c62ff;
+                                    }
                                 }
 
                                 // Results List
@@ -1361,12 +1380,14 @@ export component MainWindow inherits Window {
                                                         ActionButton {
                                                             label: "Save APK";
                                                             compact: true;
+                                                            enabled: !root.store-busy;
                                                             clicked => { root.store-download-only(app.index); }
                                                         }
                                                         ActionButton {
                                                             label: "Sideload to STB";
                                                             variant: "primary";
                                                             compact: true;
+                                                            enabled: !root.store-busy;
                                                             clicked => { root.store-install-app(app.index); }
                                                         }
                                                     }
