@@ -100,7 +100,7 @@ jobs:
             dist/FerroSTB-Linux-v1.0.0.tar.gz
 
   build-macos:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 25
     steps:
       - name: Checkout repository
