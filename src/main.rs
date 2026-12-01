@@ -8,6 +8,7 @@ mod dns;
 mod logger;
 mod ntp;
 mod provisioner;
+mod store;
 
 use anyhow::Result;
 use cwmp::StbFamily;
@@ -21,6 +22,39 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 slint::include_modules!();
+
+fn copy_to_clipboard(text: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::io::Write;
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        if let Ok(mut child) = Command::new("clip")
+            .creation_flags(0x0800_0000)
+            .stdin(Stdio::piped())
+            .spawn()
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            let _ = child.wait();
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        for (bin, args) in [("wl-copy", &[][..]), ("xclip", &["-selection", "clipboard"][..])] {
+            if let Ok(mut child) = Command::new(bin).args(args).stdin(Stdio::piped()).spawn() {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(text.as_bytes());
+                }
+                let _ = child.wait();
+                break;
+            }
+        }
+    }
+}
 
 fn show_toast(ui_weak: &Weak<MainWindow>, msg: impl Into<String>) {
     let text = msg.into();
@@ -61,7 +95,32 @@ fn populate_lan_ips(ui: &MainWindow, state: &Arc<AppState>) {
         ui.set_selected_lan_ip(labels[0].clone());
     }
 
+    let snap = state.snapshot();
+    ui.set_prescribed_stb_ip(snap.prescribed_stb_ip.into());
+    ui.set_prescribed_gateway(snap.prescribed_gateway.into());
     ui.set_lan_ip_options(ModelRc::new(VecModel::from(labels)));
+}
+
+fn apply_store_filter(ui: &MainWindow, entries: &[store::StoreEntry]) {
+    let src_filter = ui.get_store_source_filter();
+    let items: Vec<StoreItem> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| match src_filter {
+            1 => e.source == "Obtainium",
+            2 => e.source == "Aurora / F-Droid",
+            _ => true,
+        })
+        .map(|(idx, e)| StoreItem {
+            index: idx as i32,
+            name: e.name.clone().into(),
+            pkg_id: e.pkg_id.clone().into(),
+            version: e.version.clone().into(),
+            source: e.source.clone().into(),
+            summary: e.summary.clone().into(),
+        })
+        .collect();
+    ui.set_store_results(ModelRc::new(VecModel::from(items)));
 }
 
 fn apply_package_filter(ui: &MainWindow, all_pkgs: &[adb::PackageEntry]) {
@@ -99,7 +158,6 @@ fn trigger_refresh_packages(
     ui_weak: &Weak<MainWindow>,
 ) {
     let Some(target) = state.active_target() else {
-        show_toast(ui_weak, "No STB connected. Enter your STB IP in the Connect banner first.");
         return;
     };
 
@@ -147,11 +205,16 @@ fn main() -> Result<()> {
         auto_target.clone(),
     ));
     let pkgs_cache: Arc<Mutex<Vec<adb::PackageEntry>>> = Arc::new(Mutex::new(Vec::new()));
+    let store_cache: Arc<Mutex<Vec<store::StoreEntry>>> =
+        Arc::new(Mutex::new(store::curated_tv_essentials()));
 
     let ui = MainWindow::new()?;
     populate_lan_ips(&ui, &state);
     ui.set_jhs_cert_ready(jhs_ready);
     ui.set_jhs_cert_source(jhs_src.into());
+    if let Ok(list) = store_cache.lock() {
+        apply_store_filter(&ui, &list);
+    }
     if let Some(ref t) = auto_target {
         ui.set_stb_connected(true);
         ui.set_active_target(t.clone().into());
@@ -168,15 +231,18 @@ fn main() -> Result<()> {
         });
     }
 
-    // LAN IPv4 Selection & Refresh
+    // LAN IPv4 Selection, Refresh & Copy Prescribed Network
     {
         let st = state.clone();
         let weak = ui.as_weak();
         ui.on_select_lan_ip(move |label| {
             let ip = parse_ip_from_label(&label);
             st.set_host_ip(ip.clone());
+            let snap = st.snapshot();
             if let Some(u) = weak.upgrade() {
                 u.set_host_ip(ip.clone().into());
+                u.set_prescribed_stb_ip(snap.prescribed_stb_ip.into());
+                u.set_prescribed_gateway(snap.prescribed_gateway.into());
                 u.set_toast_message(format!("Active Host LAN IP set to {}", ip).into());
                 u.set_toast_visible(true);
             }
@@ -191,6 +257,19 @@ fn main() -> Result<()> {
                 u.set_toast_message("Refreshed physical LAN adapters (VPNs excluded)".into());
                 u.set_toast_visible(true);
             }
+        });
+    }
+    {
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_copy_prescribed_network(move || {
+            let snap = st.snapshot();
+            let summary = format!(
+                "IP Settings: Static | IP: {} | Gateway: {} | Prefix: 24 | DNS 1: {} | DNS 2: 0.0.0.0",
+                snap.prescribed_stb_ip, snap.prescribed_gateway, snap.host_ip
+            );
+            copy_to_clipboard(&summary);
+            show_toast(&weak, "Copied prescribed STB Static IP settings to clipboard");
         });
     }
 
@@ -288,7 +367,143 @@ fn main() -> Result<()> {
         });
     }
 
-    // Browse & Install APK
+    // Obtainium & Aurora Store Search / Download / Sideload
+    {
+        let rt_c = rt.clone();
+        let s_cache = store_cache.clone();
+        let weak = ui.as_weak();
+        ui.on_store_search(move |query| {
+            let q_s = query.trim().to_string();
+            let weak_c = weak.clone();
+            let cache_c = s_cache.clone();
+            let _ = weak.upgrade_in_event_loop(move |u| {
+                u.set_store_loading(true);
+                u.set_store_status(
+                    if q_s.is_empty() {
+                        "Loading curated Android TV essentials...".to_string()
+                    } else {
+                        format!("Searching Obtainium (GitHub Releases) & Aurora / F-Droid for '{}'...", q_s)
+                    }
+                    .into(),
+                );
+            });
+            let q_run = query.trim().to_string();
+            rt_c.spawn(async move {
+                let res = store::search_catalog(&q_run).await;
+                let _ = weak_c.upgrade_in_event_loop(move |u| {
+                    u.set_store_loading(false);
+                    match res {
+                        Ok(list) => {
+                            let count = list.len();
+                            if let Ok(mut guard) = cache_c.lock() {
+                                *guard = list.clone();
+                            }
+                            apply_store_filter(&u, &list);
+                            u.set_store_status(
+                                format!("Showing {} package(s) from Obtainium & Aurora / F-Droid.", count).into(),
+                            );
+                        }
+                        Err(err) => {
+                            u.set_store_status(err.into());
+                        }
+                    }
+                });
+            });
+        });
+    }
+    {
+        let s_cache = store_cache.clone();
+        let weak = ui.as_weak();
+        ui.on_store_filter_changed(move || {
+            if let (Some(u), Ok(list)) = (weak.upgrade(), s_cache.lock()) {
+                apply_store_filter(&u, &list);
+            }
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let s_cache = store_cache.clone();
+        let p_cache = pkgs_cache.clone();
+        let weak = ui.as_weak();
+        ui.on_store_install_app(move |idx| {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB in the banner above before sideloading.");
+                return;
+            };
+            let entry = s_cache
+                .lock()
+                .ok()
+                .and_then(|list| list.get(idx as usize).cloned());
+            let Some(app_entry) = entry else {
+                return;
+            };
+            let app_name = app_entry.name.clone();
+            let weak_c = weak.clone();
+            let rt_inner = rt_c.clone();
+            let st_c = st.clone();
+            let p_cache_c = p_cache.clone();
+
+            let _ = weak.upgrade_in_event_loop(move |u| {
+                u.set_store_status(format!("Downloading & sideloading {} to {}...", app_name, target).into());
+            });
+            show_toast(&weak, format!("Downloading {}...", app_entry.name));
+
+            let target_run = st.active_target().unwrap_or_default();
+            rt_c.spawn(async move {
+                let res = store::download_and_sideload(app_entry, target_run).await;
+                match res {
+                    Ok(msg) => {
+                        let m_c = msg.clone();
+                        let _ = weak_c.upgrade_in_event_loop(move |u| u.set_store_status(m_c.into()));
+                        show_toast(&weak_c, msg);
+                        trigger_refresh_packages(&rt_inner, &st_c, &p_cache_c, &weak_c);
+                    }
+                    Err(e) => {
+                        let e_c = e.clone();
+                        let _ = weak_c.upgrade_in_event_loop(move |u| u.set_store_status(e_c.into()));
+                        show_toast(&weak_c, e);
+                    }
+                }
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let s_cache = store_cache.clone();
+        let weak = ui.as_weak();
+        ui.on_store_download_only(move |idx| {
+            let entry = s_cache
+                .lock()
+                .ok()
+                .and_then(|list| list.get(idx as usize).cloned());
+            let Some(app_entry) = entry else {
+                return;
+            };
+            let weak_c = weak.clone();
+            show_toast(&weak, format!("Downloading {} APK...", app_entry.name));
+            rt_c.spawn(async move {
+                let res = store::download_store_apk(&app_entry, "armeabi-v7a")
+                    .await
+                    .and_then(|p| store::save_to_downloads_folder(&p));
+                match res {
+                    Ok(saved) => {
+                        let msg = format!("Saved APK to {}", saved.display());
+                        let m_c = msg.clone();
+                        let _ = weak_c.upgrade_in_event_loop(move |u| u.set_store_status(m_c.into()));
+                        show_toast(&weak_c, msg);
+                    }
+                    Err(e) => {
+                        let e_c = e.clone();
+                        let _ = weak_c.upgrade_in_event_loop(move |u| u.set_store_status(e_c.into()));
+                        show_toast(&weak_c, e);
+                    }
+                }
+            });
+        });
+    }
+
+    // Browse & Install Local APK
     {
         let rt_c = rt.clone();
         let st = state.clone();
@@ -378,13 +593,17 @@ fn main() -> Result<()> {
         });
     }
 
-    // Packages Refresh / Filter / Uninstall / Restore / Backup
+    // Installed Packages Refresh / Filter / Uninstall / Restore / Backup
     {
         let rt_c = rt.clone();
         let st = state.clone();
         let cache = pkgs_cache.clone();
         let weak = ui.as_weak();
         ui.on_refresh_packages(move || {
+            if st.active_target().is_none() {
+                show_toast(&weak, "No STB connected. Enter your STB IP in the Connect banner first.");
+                return;
+            }
             trigger_refresh_packages(&rt_c, &st, &cache, &weak);
         });
     }
@@ -830,6 +1049,10 @@ fn main() -> Result<()> {
             let snap = st.snapshot();
 
             u.set_host_ip(snap.host_ip.into());
+            u.set_prescribed_stb_ip(snap.prescribed_stb_ip.into());
+            u.set_prescribed_gateway(snap.prescribed_gateway.into());
+            u.set_ipv6_leak_detected(snap.ipv6_leak_detected);
+            u.set_auto_switched_note(snap.auto_switched_note.into());
             u.set_jhs_cert_ready(snap.jhs_cert_ready);
             u.set_jhs_cert_source(snap.jhs_cert_source.into());
             u.set_prov_status(snap.status.into());

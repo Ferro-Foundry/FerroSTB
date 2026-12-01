@@ -190,9 +190,23 @@ pub async fn run_provisioning_pipeline(family: StbFamily, app: Arc<AppState>) {
             app.log("NTP", "ok", "Time-Sync Daemon listening on UDP :123");
             Some(s)
         }
-        Err(e) => {
-            app.log("NTP", "warn", format!("Could not bind UDP :123 ({}) — continuing without local NTP", e));
-            None
+        Err(first_err) => {
+            app.log("NTP", "warn", format!("UDP :123 busy ({}) — evicting host time service & retrying...", first_err));
+            stop_host_time_daemon();
+            sleep(Duration::from_millis(250)).await;
+            match UdpSocket::bind("0.0.0.0:123").await {
+                Ok(s) => {
+                    if let Ok(mut st) = app.inner.lock() {
+                        st.ntp_bound = true;
+                    }
+                    app.log("NTP", "ok", "Recovered UDP :123! Time-Sync Daemon listening");
+                    Some(s)
+                }
+                Err(e) => {
+                    app.log("NTP", "warn", format!("Could not bind UDP :123 ({}) — continuing without local NTP", e));
+                    None
+                }
+            }
         }
     };
     let ntp_active = ntp_sock.is_some();
@@ -300,6 +314,35 @@ pub async fn run_provisioning_pipeline(family: StbFamily, app: Arc<AppState>) {
                                     break;
                                 }
                                 sleep(Duration::from_millis(1500)).await;
+                            }
+                        }));
+
+                        let app_diag = app.clone();
+                        let host_str = host_ip.to_string();
+                        app.register_task(tokio::spawn(async move {
+                            sleep(Duration::from_secs(45)).await;
+                            if app_diag.is_cancelled() {
+                                return;
+                            }
+                            let (cwmp_inf, p5555, ipv6_leak) = app_diag
+                                .inner
+                                .lock()
+                                .map(|st| (st.cwmp_connected, st.port5555_open, st.ipv6_leak_detected))
+                                .unwrap_or((false, false, false));
+                            if !cwmp_inf && !p5555 {
+                                let mut hints = format!(
+                                    "Self-Diagnostic: STB ({}) synced DNS/network check but has not sent TR-069 Inform after 45s. ",
+                                    ip
+                                );
+                                if ipv6_leak {
+                                    hints.push_str("IPv6 DNS queries were detected — disable IPv6 on your router so queries cannot bypass ");
+                                    hints.push_str(&host_str);
+                                    hints.push_str(". ");
+                                }
+                                hints.push_str(
+                                    "Also confirm DNS 2 = 0.0.0.0 (not router IP / 8.8.8.8), unplug router WAN/fiber cable, and pull the 12V DC barrel plug for 5s (not remote standby)."
+                                );
+                                app_diag.log("DIAG", "warn", hints);
                             }
                         }));
                     }

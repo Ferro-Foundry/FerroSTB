@@ -285,7 +285,18 @@ pub fn install_apk_file(adb_bin: &Path, target: &str, apk_path: &Path) -> Result
         return Err(format!("APK file not found: {}", apk_path.display()));
     }
     let path_str = apk_path.to_string_lossy().to_string();
-    let (ok, out, err, _) = adb_exec(adb_bin, &["-s", target, "install", "-r", "-d", "-g", &path_str]);
+    let (mut ok, mut out, mut err, _) = adb_exec(adb_bin, &["-s", target, "install", "-r", "-d", "-g", &path_str]);
+
+    // Self-recovery: if ADB wireless socket went offline/stale, reconnect once and retry install
+    let combined = format!("{}{}", out, err).to_ascii_lowercase();
+    if !ok && !out.contains("Success") && (combined.contains("offline") || combined.contains("not found") || combined.contains("closed")) {
+        let _ = adb_exec(adb_bin, &["connect", target]);
+        let retry = adb_exec(adb_bin, &["-s", target, "install", "-r", "-d", "-g", &path_str]);
+        ok = retry.0;
+        out = retry.1;
+        err = retry.2;
+    }
+
     if ok || out.contains("Success") {
         Ok(format!("Installed '{}' successfully!", apk_path.file_name().unwrap_or_default().to_string_lossy()))
     } else {

@@ -7,37 +7,45 @@ export struct PackageItem {
     is-active: bool,
 }
 
-component CosmicButton inherits Rectangle {
+export struct StoreItem {
+    index: int,
+    name: string,
+    pkg-id: string,
+    version: string,
+    source: string,
+    summary: string,
+}
+
+component ActionButton inherits Rectangle {
     in property <string> label;
-    in property <string> variant: "default"; // default | primary | danger | emerald
+    in property <string> variant: "default"; // default | primary | danger | success
     in property <bool> enabled: true;
     in property <bool> compact: false;
     callback clicked();
 
-    height: compact ? 30px : 36px;
-    border-radius: compact ? 8px : 10px;
+    height: compact ? 28px : 34px;
+    border-radius: compact ? 6px : 8px;
     border-width: 1px;
-    opacity: enabled ? 1.0 : 0.45;
+    opacity: enabled ? 1.0 : 0.42;
 
-    background: !enabled ? #1c1638
+    background: !enabled ? #161820
         : variant == "primary"
-            ? (ta.has-hover
-                ? @linear-gradient(135deg, #7c3aed 0%, #a855f7 100%)
-                : @linear-gradient(135deg, #6d28d9 0%, #9333ea 100%))
+            ? (ta.pressed ? #5b3fd9 : (ta.has-hover ? #7c62ff : #6d50f5))
         : variant == "danger"
-            ? (ta.has-hover ? #6b162d : #3b1222)
-        : variant == "emerald"
-            ? (ta.has-hover ? #0f4c3a : #0d332a)
-        : (ta.has-hover ? #332568 : #211847);
+            ? (ta.pressed ? #3b141c : (ta.has-hover ? #33131a : #241015))
+        : variant == "success"
+            ? (ta.pressed ? #0f3828 : (ta.has-hover ? #123829 : #0e2b20))
+        : (ta.pressed ? #1a1d26 : (ta.has-hover ? #232734 : #1b1e28));
 
-    border-color: variant == "primary" ? #c4b5fd66
-        : variant == "danger" ? #fb718566
-        : variant == "emerald" ? #34d39966
-        : #a78bfa55;
+    border-color: !enabled ? #252934
+        : variant == "primary" ? #8f78ff
+        : variant == "danger" ? #7f2937
+        : variant == "success" ? #1f6e4e
+        : (ta.has-hover ? #383e4f : #2a2f3d);
 
     ta := TouchArea {
         enabled: root.enabled;
-        mouse-cursor: pointer;
+        mouse-cursor: enabled ? pointer : default;
         clicked => { root.clicked(); }
     }
 
@@ -48,9 +56,10 @@ component CosmicButton inherits Rectangle {
 
         Text {
             text: root.label;
-            color: variant == "danger" ? #fda4af
-                : variant == "emerald" ? #6ee7b7
-                : #ffffff;
+            color: variant == "primary" ? #ffffff
+                : variant == "danger" ? #fda4af
+                : variant == "success" ? #6ee7b7
+                : #e5e7eb;
             font-size: compact ? 11.5px : 12.5px;
             font-weight: 600;
             vertical-alignment: center;
@@ -59,50 +68,73 @@ component CosmicButton inherits Rectangle {
     }
 }
 
-component NavItem inherits Rectangle {
+component NavRow inherits Rectangle {
     in property <string> label;
+    in property <string> icon-path;
     in property <string> badge: "";
     in property <bool> active: false;
     callback clicked();
 
-    height: 40px;
-    border-radius: 20px;
+    height: 36px;
+    border-radius: 8px;
     border-width: 1px;
-    background: active
-        ? @linear-gradient(90deg, #6e44ff66 0%, #a855f72e 100%)
-        : (ta.has-hover ? #7c4dff20 : transparent);
-    border-color: active ? #a78bfa66 : transparent;
+    background: active ? #1d202b : (ta.has-hover ? #161922 : transparent);
+    border-color: active ? #2e3344 : transparent;
 
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
 
+    if active : Rectangle {
+        x: 0px;
+        y: (parent.height - 16px) / 2;
+        width: 3px;
+        height: 16px;
+        border-radius: 1.5px;
+        background: #7c62ff;
+    }
+
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 12px;
-        alignment: space-between;
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 10px;
+
+        Path {
+            width: 15px;
+            height: 15px;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: root.icon-path;
+            stroke: active ? #a78bfa : (ta.has-hover ? #d1d5db : #6b7280);
+            stroke-width: active ? 2px : 1.75px;
+            fill: transparent;
+        }
 
         Text {
             text: root.label;
-            color: active ? #ffffff : (ta.has-hover ? #ffffff : #9892b8);
+            color: active ? #f9fafb : (ta.has-hover ? #e5e7eb : #9ca3af);
             font-size: 13px;
-            font-weight: active ? 700 : 500;
+            font-weight: active ? 600 : 500;
             vertical-alignment: center;
+            horizontal-stretch: 1;
         }
 
         if root.badge != "" : Rectangle {
-            height: 20px;
-            border-radius: 10px;
+            height: 19px;
+            border-radius: 5px;
             y: (parent.height - self.height) / 2;
-            background: @linear-gradient(135deg, #6d28d9 0%, #9333ea 100%);
+            background: active ? #6d50f533 : #222632;
+            border-width: 1px;
+            border-color: active ? #7c62ff66 : #2e3344;
 
             HorizontalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
+                padding-left: 6px;
+                padding-right: 6px;
                 Text {
                     text: root.badge;
-                    color: #ffffff;
+                    color: active ? #c4b5fd : #9ca3af;
                     font-size: 10px;
                     font-weight: 700;
                     vertical-alignment: center;
@@ -112,17 +144,17 @@ component NavItem inherits Rectangle {
     }
 }
 
-component StepPill inherits Rectangle {
+component PipelineStep inherits Rectangle {
     in property <int> num;
     in property <string> label;
     in property <bool> done: false;
     in property <bool> current: false;
 
-    height: 40px;
-    border-radius: 11px;
+    height: 38px;
+    border-radius: 8px;
     border-width: 1px;
-    background: done ? #10b9811f : (current ? #7c3aed38 : #0e0b20aa);
-    border-color: done ? #10b98177 : (current ? #a855f7cc : #9a80ff28);
+    background: done ? #0e2b20 : (current ? #1e1b33 : #111319);
+    border-color: done ? #1f6e4e : (current ? #6d50f5 : #232734);
 
     HorizontalLayout {
         padding-left: 10px;
@@ -132,13 +164,13 @@ component StepPill inherits Rectangle {
         Rectangle {
             width: 20px;
             height: 20px;
-            border-radius: 10px;
+            border-radius: 5px;
             y: (parent.height - self.height) / 2;
-            background: done ? #10b981 : (current ? #a855f7 : #ffffff18);
+            background: done ? #10b981 : (current ? #6d50f5 : #1e222d);
 
             Text {
                 text: "" + root.num;
-                color: done ? #052e16 : #ffffff;
+                color: done ? #042117 : #f3f4f6;
                 font-size: 11px;
                 font-weight: 700;
                 horizontal-alignment: center;
@@ -148,9 +180,9 @@ component StepPill inherits Rectangle {
 
         Text {
             text: root.label;
-            color: done ? #a7f3d0 : (current ? #ffffff : #9892b8);
-            font-size: 11.5px;
-            font-weight: current ? 700 : 500;
+            color: done ? #6ee7b7 : (current ? #f9fafb : #6b7280);
+            font-size: 12px;
+            font-weight: current ? 600 : 500;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -164,22 +196,24 @@ component ConnectBanner inherits Rectangle {
     callback connect(string);
     callback auto-detect();
 
-    background: @linear-gradient(135deg, #1f1647 0%, #130e2c 100%);
-    border-radius: 14px;
-    border-width: 1.5px;
-    border-color: connected ? #10b98199 : #38bdf8bb;
+    background: #13151c;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: connected ? #1f6e4e : #2d3344;
+    drop-shadow-blur: 14px;
+    drop-shadow-color: #00000055;
+    drop-shadow-offset-y: 4px;
 
     HorizontalLayout {
-        padding: 12px;
-        spacing: 12px;
+        padding: 8px;
+        spacing: 10px;
 
-        // Status indicator pill
         Rectangle {
-            height: 36px;
-            border-radius: 18px;
-            background: connected ? #0d332a : #172554;
+            height: 34px;
+            border-radius: 6px;
+            background: connected ? #0e2b20 : #182032;
             border-width: 1px;
-            border-color: connected ? #10b98188 : #38bdf888;
+            border-color: connected ? #1f6e4e : #2b3a59;
 
             HorizontalLayout {
                 padding-left: 12px;
@@ -187,18 +221,18 @@ component ConnectBanner inherits Rectangle {
                 spacing: 8px;
 
                 Rectangle {
-                    width: 10px;
-                    height: 10px;
-                    border-radius: 5px;
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
                     y: (parent.height - self.height) / 2;
                     background: connected ? #10b981 : #38bdf8;
                 }
 
                 Text {
-                    text: connected ? ("STB: " + target-label) : "Connect to Jio STB";
-                    color: connected ? #6ee7b7 : #bae6fd;
-                    font-size: 12.5px;
-                    font-weight: 700;
+                    text: connected ? ("Connected: " + target-label) : "STB Target Disconnected";
+                    color: connected ? #6ee7b7 : #93c5fd;
+                    font-size: 12px;
+                    font-weight: 600;
                     vertical-alignment: center;
                 }
             }
@@ -206,18 +240,18 @@ component ConnectBanner inherits Rectangle {
 
         LineEdit {
             text <=> root.ip-text;
-            placeholder-text: "Enter Jio STB IP (e.g. 192.168.29.181)";
+            placeholder-text: "Enter Jio STB IP (e.g. 192.168.31.185)";
             horizontal-stretch: 1;
             accepted(val) => { root.connect(val); }
         }
 
-        CosmicButton {
+        ActionButton {
             label: connected ? "Reconnect" : "Connect to STB";
             variant: "primary";
             clicked => { root.connect(root.ip-text); }
         }
 
-        CosmicButton {
+        ActionButton {
             label: "Auto-Detect";
             clicked => { root.auto-detect(); }
         }
@@ -227,30 +261,35 @@ component ConnectBanner inherits Rectangle {
 export component MainWindow inherits Window {
     title: "FerroSTB — Jio STB Provisioner & ADB Toolbox";
     icon: @image-url("../assets/ferrostb.svg");
-    min-width: 1120px;
-    min-height: 700px;
+    min-width: 1140px;
+    min-height: 730px;
     preferred-width: 1280px;
-    preferred-height: 820px;
-    background: #090717;
+    preferred-height: 840px;
+    background: #0b0c0f;
 
-    // Navigation & Global State
-    in-out property <int> active-tab: 0; // 0=Provisioner, 1=Apps, 2=Launchers, 3=Tweaks, 4=ADB Shell
+    // Navigation: 0=Provisioner, 1=App Store & Sideload, 2=Installed Apps, 3=Launchers & Shield, 4=Tweaks & Remote, 5=ADB Shell
+    in-out property <int> active-tab: 0;
     in-out property <bool> advanced-mode: false;
 
-    // Provisioner & Network State
+    // Provisioner & Prescribed Network State
     in-out property <string> selected-family: "jhs";
     in-out property <[string]> lan-ip-options: [];
     in-out property <string> selected-lan-ip: "Detecting...";
     in-out property <string> host-ip: "Detecting...";
+    in-out property <string> prescribed-stb-ip: "192.168.1.185";
+    in-out property <string> prescribed-gateway: "192.168.1.1";
+    in-out property <bool> ipv6-leak-detected: false;
+    in-out property <string> auto-switched-note: "";
+
     in-out property <bool> jhs-cert-ready: false;
     in-out property <string> jhs-cert-source: "Checking...";
-    in-out property <string> prov-status: "idle"; // idle | running | success | failed
+    in-out property <string> prov-status: "idle";
     in-out property <string> step-label: "Ready to start";
     in-out property <int> current-step: 0;
     in-out property <int> dns-hits: 0;
     in-out property <string> detected-stb-ip: "Waiting for STB...";
     in-out property <string> ports-label: "Idle";
-    in-out property <string> logs-text: "Select JHS or JMS above and click Start Unlocking to bind DNS, NTP, HTTP & CWMP TLS servers.";
+    in-out property <string> logs-text: "Select your hardware family and click Start Unlocking to bind DNS, NTP, HTTP & CWMP TLS servers.";
     in-out property <string> success-summary-text: "";
     in-out property <string> failure-title: "";
     in-out property <string> failure-reason: "";
@@ -261,12 +300,19 @@ export component MainWindow inherits Window {
     in-out property <string> active-target: "";
     in-out property <string> stb-ip-input: "";
 
-    // App Manager State
+    // Obtainium & Aurora Store Search State
+    in-out property <string> store-query: "";
+    in-out property <int> store-source-filter: 0; // 0=All, 1=Obtainium, 2=Aurora / F-Droid
+    in-out property <bool> store-loading: false;
+    in-out property <string> store-status: "Curated Android TV essentials ready — search Obtainium (GitHub Releases) or Aurora / F-Droid, or paste any GitHub repo URL.";
+    in-out property <[StoreItem]> store-results: [];
+
+    // Installed Apps & Local Sideloader State
     in-out property <int> app-count: 0;
-    in-out property <int> app-filter-tab: 0; // 0=All, 1=User, 2=Unbound, 3=Bloat
+    in-out property <int> app-filter-tab: 0;
     in-out property <string> pkg-search: "";
     in-out property <string> apk-path-input: "";
-    in-out property <string> upload-status: "Browse for any .apk or paste a full local path (installs via adb install -r -d -g)";
+    in-out property <string> upload-status: "Select a local .apk file or paste a full path (installs via adb install -r -d -g)";
     in-out property <[PackageItem]> filtered-packages: [];
 
     // Launchers & Shield State
@@ -281,7 +327,7 @@ export component MainWindow inherits Window {
     in-out property <image> screenshot-image;
 
     // Advanced ADB Terminal State
-    in-out property <string> term-output: "FerroSTB Advanced ADB Terminal ready.\nType any ADB command without the 'adb' prefix (e.g. 'shell getprop ro.product.model' or 'devices').\n";
+    in-out property <string> term-output: "FerroSTB Embedded ADB Shell ready.\nEnter any ADB command without the 'adb' prefix (e.g. 'shell getprop ro.product.model' or 'devices').\n";
     in-out property <string> term-input: "";
 
     // Toast
@@ -291,10 +337,15 @@ export component MainWindow inherits Window {
     // Rust Callbacks
     callback select-lan-ip(string);
     callback refresh-lan-ips();
+    callback copy-prescribed-network();
     callback start-provision();
     callback stop-provision();
     callback connect-stb(string);
     callback detect-stb();
+    callback store-search(string);
+    callback store-filter-changed();
+    callback store-install-app(int);
+    callback store-download-only(int);
     callback browse-apk();
     callback install-apk-path(string);
     callback refresh-packages();
@@ -321,39 +372,41 @@ export component MainWindow inherits Window {
     HorizontalLayout {
         width: 100%;
         height: 100%;
+
         // ======================= SIDEBAR =======================
         Rectangle {
-            width: 244px;
-            background: @linear-gradient(180deg, #100c24 0%, #0a0818 100%);
+            width: 240px;
+            background: #0f1116;
             border-width: 1px;
-            border-color: #9a80ff26;
+            border-color: #1f232e;
 
             VerticalLayout {
-                padding: 16px;
-                spacing: 6px;
+                padding: 14px;
+                spacing: 4px;
 
-                // Brand Header
                 HorizontalLayout {
-                    spacing: 11px;
+                    spacing: 10px;
+                    padding-left: 4px;
                     padding-bottom: 16px;
 
                     Image {
                         source: @image-url("../assets/ferrostb.svg");
-                        width: 38px;
-                        height: 38px;
+                        width: 34px;
+                        height: 34px;
                     }
 
                     VerticalLayout {
                         alignment: center;
+                        spacing: 1px;
                         Text {
                             text: "FerroSTB";
-                            color: #f4f3ff;
-                            font-size: 17px;
-                            font-weight: 800;
+                            color: #f9fafb;
+                            font-size: 16px;
+                            font-weight: 700;
                         }
                         Text {
-                            text: "v1.0.0 Native Slint";
-                            color: #9892b8;
+                            text: "v1.0.0 · Native Suite";
+                            color: #6b7280;
                             font-size: 11px;
                         }
                     }
@@ -361,14 +414,15 @@ export component MainWindow inherits Window {
 
                 Text {
                     text: "CORE ENGINE";
-                    color: #6b6590;
+                    color: #4b5563;
                     font-size: 10px;
                     font-weight: 700;
-                    letter-spacing: 1.1px;
+                    letter-spacing: 0.9px;
                 }
 
-                NavItem {
+                NavRow {
                     label: "Provisioner";
+                    icon-path: "M13 2L3 14h9l-1 8 10-12h-9l1-8z";
                     badge: root.prov-status == "running" ? "LIVE"
                         : root.prov-status == "success" ? "DONE"
                         : root.prov-status == "failed" ? "ERR" : "IDLE";
@@ -376,69 +430,80 @@ export component MainWindow inherits Window {
                     clicked => { root.active-tab = 0; }
                 }
 
-                Rectangle { height: 8px; }
+                Rectangle { height: 10px; }
 
                 Text {
                     text: "ADB TOOLBOX";
-                    color: #6b6590;
+                    color: #4b5563;
                     font-size: 10px;
                     font-weight: 700;
-                    letter-spacing: 1.1px;
+                    letter-spacing: 0.9px;
                 }
 
-                NavItem {
-                    label: "App Manager";
-                    badge: root.app-count > 0 ? ("" + root.app-count) : "";
+                NavRow {
+                    label: "App Store & Sideload";
+                    icon-path: "M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z M3 6h18 M16 10a4 4 0 0 1-8 0";
+                    badge: "NEW";
                     active: root.active-tab == 1;
+                    clicked => { root.active-tab = 1; }
+                }
+
+                NavRow {
+                    label: "Installed Apps";
+                    icon-path: "M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z M3.27 6.96L12 12.01l8.73-5.05 M12 22.08V12";
+                    badge: root.app-count > 0 ? ("" + root.app-count) : "";
+                    active: root.active-tab == 2;
                     clicked => {
-                        root.active-tab = 1;
+                        root.active-tab = 2;
                         if (root.stb-connected && root.app-count == 0) {
                             root.refresh-packages();
                         }
                     }
                 }
 
-                NavItem {
+                NavRow {
                     label: "Launchers & Shield";
-                    active: root.active-tab == 2;
+                    icon-path: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z";
+                    active: root.active-tab == 3;
                     clicked => {
-                        root.active-tab = 2;
+                        root.active-tab = 3;
                         if (root.stb-connected) {
                             root.scan-launchers();
                         }
                     }
                 }
 
-                NavItem {
+                NavRow {
                     label: "Tweaks & Remote";
-                    active: root.active-tab == 3;
-                    clicked => { root.active-tab = 3; }
-                }
-
-                if root.advanced-mode : NavItem {
-                    label: "ADB Terminal";
-                    badge: "ADV";
+                    icon-path: "M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M1 14h6 M9 8h6 M17 16h6";
                     active: root.active-tab == 4;
                     clicked => { root.active-tab = 4; }
                 }
 
+                if root.advanced-mode : NavRow {
+                    label: "ADB Terminal";
+                    icon-path: "M4 17l6-6-6-6 M12 19h8";
+                    badge: "CLI";
+                    active: root.active-tab == 5;
+                    clicked => { root.active-tab = 5; }
+                }
+
                 Rectangle { vertical-stretch: 1; }
 
-                // Advanced Mode Toggle
                 Rectangle {
-                    height: 42px;
-                    border-radius: 12px;
-                    background: #7c4dff1a;
+                    height: 38px;
+                    border-radius: 8px;
+                    background: #14171f;
                     border-width: 1px;
-                    border-color: root.advanced-mode ? #a855f788 : #9a80ff28;
+                    border-color: root.advanced-mode ? #6d50f5 : #232734;
 
                     TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
                             root.advanced-mode = !root.advanced-mode;
                             if (root.advanced-mode) {
-                                root.active-tab = 4;
-                            } else if (root.active-tab == 4) {
+                                root.active-tab = 5;
+                            } else if (root.active-tab == 5) {
                                 root.active-tab = 0;
                             }
                         }
@@ -446,30 +511,30 @@ export component MainWindow inherits Window {
 
                     HorizontalLayout {
                         padding-left: 12px;
-                        padding-right: 12px;
+                        padding-right: 10px;
                         alignment: space-between;
 
                         Text {
                             text: "Advanced ADB Shell";
-                            color: #dcd6ff;
+                            color: #d1d5db;
                             font-size: 12px;
-                            font-weight: 600;
+                            font-weight: 500;
                             vertical-alignment: center;
                         }
 
                         Rectangle {
-                            width: 34px;
+                            width: 32px;
                             height: 18px;
                             border-radius: 9px;
                             y: (parent.height - self.height) / 2;
-                            background: root.advanced-mode ? #9333ea : #2b2450;
+                            background: root.advanced-mode ? #6d50f5 : #262b38;
 
                             Rectangle {
                                 width: 14px;
                                 height: 14px;
                                 border-radius: 7px;
                                 y: 2px;
-                                x: root.advanced-mode ? 18px : 2px;
+                                x: root.advanced-mode ? 16px : 2px;
                                 background: #ffffff;
                             }
                         }
@@ -478,7 +543,7 @@ export component MainWindow inherits Window {
 
                 Rectangle { height: 6px; }
 
-                CosmicButton {
+                ActionButton {
                     label: "Clean Exit";
                     variant: "danger";
                     clicked => { root.clean-exit(); }
@@ -490,60 +555,78 @@ export component MainWindow inherits Window {
         VerticalLayout {
             horizontal-stretch: 1;
 
-            // TOP HEADER: Breadcrumb on Left, Host IP + Prominent STB Pill on Right
+            // TOP HEADER BAR
             Rectangle {
-                height: 62px;
-                background: #0d0a1f;
+                height: 58px;
+                background: #0f1116;
                 border-width: 1px;
-                border-color: #9a80ff24;
+                border-color: #1f232e;
 
                 HorizontalLayout {
-                    padding-left: 22px;
-                    padding-right: 22px;
+                    padding-left: 20px;
+                    padding-right: 20px;
                     spacing: 12px;
                     alignment: space-between;
 
-                    // Left: Current Page Title
-                    Text {
-                        text: root.active-tab == 0 ? "FerroSTB  ›  TR-069 Unlocker & Provisioner"
-                            : root.active-tab == 1 ? "Toolbox  ›  App Manager & APK Sideloader"
-                            : root.active-tab == 2 ? "Toolbox  ›  Launchers, Boot Ads & Shield"
-                            : root.active-tab == 3 ? "Toolbox  ›  Tweaks, Private DNS & Remote"
-                            : "Advanced Mode  ›  Interactive ADB Terminal";
-                        color: #f4f3ff;
-                        font-size: 16px;
-                        font-weight: 700;
-                        vertical-alignment: center;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: root.active-tab == 0 ? "Provisioner"
+                                : root.active-tab == 5 ? "Advanced"
+                                : "Toolbox";
+                            color: #6b7280;
+                            font-size: 14px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: "/";
+                            color: #374151;
+                            font-size: 14px;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.active-tab == 0 ? "TR-069 Unlocker & Auto-Recovery"
+                                : root.active-tab == 1 ? "Obtainium & Aurora Store APK Search"
+                                : root.active-tab == 2 ? "Installed Apps & Local APK Sideloader"
+                                : root.active-tab == 3 ? "Launchers, Boot Ads & Shield"
+                                : root.active-tab == 4 ? "Tweaks, Private DNS & Remote"
+                                : "Interactive ADB Terminal";
+                            color: #f3f4f6;
+                            font-size: 14.5px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
                     }
 
-                    // Right: Host LAN IP chip + Prominent High-Contrast STB Pill
                     HorizontalLayout {
-                        spacing: 10px;
+                        spacing: 8px;
 
                         Rectangle {
-                            height: 34px;
-                            border-radius: 17px;
+                            height: 32px;
+                            border-radius: 6px;
                             y: (parent.height - self.height) / 2;
-                            background: #1a1536;
+                            background: #161922;
                             border-width: 1px;
-                            border-color: #9a80ff38;
+                            border-color: #262b38;
 
                             HorizontalLayout {
-                                padding-left: 12px;
-                                padding-right: 12px;
+                                padding-left: 10px;
+                                padding-right: 10px;
                                 spacing: 7px;
 
                                 Rectangle {
-                                    width: 8px;
-                                    height: 8px;
-                                    border-radius: 4px;
+                                    width: 7px;
+                                    height: 7px;
+                                    border-radius: 3.5px;
                                     y: (parent.height - self.height) / 2;
-                                    background: #a855f7;
+                                    background: #8b5cf6;
                                 }
 
                                 Text {
-                                    text: "Host LAN: " + root.host-ip;
-                                    color: #e4e0ff;
+                                    text: "Host: " + root.host-ip;
+                                    color: #d1d5db;
+                                    font-family: "Consolas";
                                     font-size: 12px;
                                     font-weight: 600;
                                     vertical-alignment: center;
@@ -551,14 +634,13 @@ export component MainWindow inherits Window {
                             }
                         }
 
-                        // Prominent Top-Right Connect / Status Pill
                         Rectangle {
-                            height: 36px;
-                            border-radius: 18px;
+                            height: 32px;
+                            border-radius: 6px;
                             y: (parent.height - self.height) / 2;
-                            background: root.stb-connected ? #0d332a : #1d2c54;
-                            border-width: 1.5px;
-                            border-color: root.stb-connected ? #10b981 : #38bdf8;
+                            background: root.stb-connected ? #0e2b20 : #182032;
+                            border-width: 1px;
+                            border-color: root.stb-connected ? #1f6e4e : #2d4470;
 
                             TouchArea {
                                 mouse-cursor: pointer;
@@ -572,25 +654,25 @@ export component MainWindow inherits Window {
                             }
 
                             HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
+                                padding-left: 12px;
+                                padding-right: 12px;
                                 spacing: 8px;
 
                                 Rectangle {
-                                    width: 9px;
-                                    height: 9px;
-                                    border-radius: 4.5px;
+                                    width: 7px;
+                                    height: 7px;
+                                    border-radius: 3.5px;
                                     y: (parent.height - self.height) / 2;
                                     background: root.stb-connected ? #10b981 : #38bdf8;
                                 }
 
                                 Text {
                                     text: root.stb-connected
-                                        ? ("Connected: " + root.active-target)
-                                        : "Connect to STB  →";
-                                    color: root.stb-connected ? #a7f3d0 : #e0f2fe;
-                                    font-size: 12.5px;
-                                    font-weight: 700;
+                                        ? ("STB: " + root.active-target)
+                                        : "Connect to STB";
+                                    color: root.stb-connected ? #6ee7b7 : #93c5fd;
+                                    font-size: 12px;
+                                    font-weight: 600;
                                     vertical-alignment: center;
                                 }
                             }
@@ -599,57 +681,58 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // ======================= CONTENT AREA =======================
+            // ======================= SCROLLABLE CONTENT =======================
             ScrollView {
                 vertical-stretch: 1;
 
                 VerticalLayout {
-                    padding: 20px;
-                    spacing: 16px;
+                    padding: 18px;
+                    spacing: 14px;
                     alignment: start;
 
                     // ---------------------------------------------------
                     // VIEW 0: PROVISIONER
                     // ---------------------------------------------------
                     if root.active-tab == 0 : VerticalLayout {
-                        spacing: 16px;
+                        spacing: 14px;
 
-                        // Telemetry + VPN-Filtered LAN IPv4 Selector Card
                         Rectangle {
-                            background: @linear-gradient(160deg, #1d1642 0%, #110d29 100%);
-                            border-radius: 16px;
+                            background: #12141a;
+                            border-radius: 14px;
                             border-width: 1px;
-                            border-color: #9a80ff2c;
+                            border-color: #232734;
+                            drop-shadow-blur: 16px;
+                            drop-shadow-color: #00000044;
+                            drop-shadow-offset-y: 4px;
 
                             VerticalLayout {
-                                padding: 18px;
-                                spacing: 14px;
+                                padding: 14px;
+                                spacing: 12px;
 
                                 HorizontalLayout {
                                     alignment: space-between;
                                     Text {
-                                        text: "System Telemetry & Physical LAN Adapter";
-                                        color: #dcd6ff;
-                                        font-size: 14px;
-                                        font-weight: 700;
+                                        text: "Network & System Telemetry";
+                                        color: #f3f4f6;
+                                        font-size: 13.5px;
+                                        font-weight: 600;
                                         vertical-alignment: center;
                                     }
                                     Text {
                                         text: root.step-label;
-                                        color: #c4b5fd;
+                                        color: #a78bfa;
                                         font-size: 12px;
                                         font-weight: 600;
                                         vertical-alignment: center;
                                     }
                                 }
 
-                                // VPN-safe LAN IPv4 Selector Row
                                 HorizontalLayout {
-                                    spacing: 10px;
+                                    spacing: 8px;
                                     Text {
-                                        text: "Physical LAN IPv4 (VPNs/WARP excluded):";
-                                        color: #a9a2cc;
-                                        font-size: 12.5px;
+                                        text: "Physical LAN Adapter (VPNs excluded):";
+                                        color: #9ca3af;
+                                        font-size: 12px;
                                         vertical-alignment: center;
                                     }
                                     ComboBox {
@@ -658,205 +741,285 @@ export component MainWindow inherits Window {
                                         horizontal-stretch: 1;
                                         selected(val) => { root.select-lan-ip(val); }
                                     }
-                                    CosmicButton {
+                                    ActionButton {
                                         label: "Refresh NICs";
                                         compact: true;
                                         clicked => { root.refresh-lan-ips(); }
                                     }
                                 }
 
-                                // 4 KPI Cards
-                                HorizontalLayout {
-                                    spacing: 12px;
-
-                                    Rectangle {
-                                        horizontal-stretch: 1;
-                                        background: #0e0b20b8;
-                                        border-radius: 12px;
-                                        border-width: 1px;
-                                        border-color: #9a80ff22;
-                                        VerticalLayout {
-                                            padding: 14px;
-                                            spacing: 5px;
-                                            Text { text: "Host LAN IP (STB DNS 1)"; color: #9892b8; font-size: 11.5px; }
-                                            Text { text: root.host-ip; color: #f4f3ff; font-size: 18px; font-weight: 800; }
-                                            Text { text: "Set STB DNS 2 to 0.0.0.0"; color: #7e77a3; font-size: 11px; }
-                                        }
-                                    }
-
-                                    Rectangle {
-                                        horizontal-stretch: 1;
-                                        background: #0e0b20b8;
-                                        border-radius: 12px;
-                                        border-width: 1px;
-                                        border-color: #9a80ff22;
-                                        VerticalLayout {
-                                            padding: 14px;
-                                            spacing: 5px;
-                                            Text { text: "JHS eMudhra Cert"; color: #9892b8; font-size: 11.5px; }
-                                            Text {
-                                                text: root.jhs-cert-ready ? "Ready" : "Missing";
-                                                color: root.jhs-cert-ready ? #34d399 : #fb7185;
-                                                font-size: 18px;
-                                                font-weight: 800;
-                                            }
-                                            Text { text: root.jhs-cert-source; color: #7e77a3; font-size: 11px; overflow: elide; }
-                                        }
-                                    }
-
-                                    Rectangle {
-                                        horizontal-stretch: 1;
-                                        background: #0e0b20b8;
-                                        border-radius: 12px;
-                                        border-width: 1px;
-                                        border-color: #9a80ff22;
-                                        VerticalLayout {
-                                            padding: 14px;
-                                            spacing: 5px;
-                                            Text { text: "Spoofed DNS Hits"; color: #9892b8; font-size: 11.5px; }
-                                            Text { text: "" + root.dns-hits; color: #f4f3ff; font-size: 18px; font-weight: 800; }
-                                            Text { text: root.detected-stb-ip; color: #7e77a3; font-size: 11px; overflow: elide; }
-                                        }
-                                    }
-
-                                    Rectangle {
-                                        horizontal-stretch: 1;
-                                        background: #0e0b20b8;
-                                        border-radius: 12px;
-                                        border-width: 1px;
-                                        border-color: #9a80ff22;
-                                        VerticalLayout {
-                                            padding: 14px;
-                                            spacing: 5px;
-                                            Text { text: "Port Bindings"; color: #9892b8; font-size: 11.5px; }
-                                            Text { text: root.ports-label; color: #f4f3ff; font-size: 18px; font-weight: 800; }
-                                            Text { text: "DNS :53 · NTP :123 · CWMP"; color: #7e77a3; font-size: 11px; }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Success Banner
-                        if root.prov-status == "success" : Rectangle {
-                            background: @linear-gradient(135deg, #0f3d2e 0%, #1c1345 100%);
-                            border-radius: 14px;
-                            border-width: 1px;
-                            border-color: #34d39988;
-
-                            VerticalLayout {
-                                padding: 16px;
-                                spacing: 8px;
-                                Text {
-                                    text: "Provisioning Complete — Your Jio STB Is Unlocked & Hardened!";
-                                    color: #a7f3d0;
-                                    font-size: 15px;
-                                    font-weight: 700;
-                                }
-                                Text {
-                                    text: root.success-summary-text;
-                                    color: #e2e0f5;
-                                    font-size: 12.5px;
-                                    wrap: word-wrap;
-                                }
                                 HorizontalLayout {
                                     spacing: 10px;
-                                    alignment: start;
-                                    CosmicButton {
-                                        label: "Open App Manager  →";
-                                        variant: "primary";
-                                        clicked => {
-                                            root.active-tab = 1;
-                                            root.refresh-packages();
+
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        background: #171a23;
+                                        border-radius: 8px;
+                                        border-width: 1px;
+                                        border-color: #252a38;
+                                        VerticalLayout {
+                                            padding: 12px;
+                                            spacing: 4px;
+                                            Text { text: "Host LAN IP (STB DNS 1)"; color: #9ca3af; font-size: 11px; }
+                                            Text { text: root.host-ip; color: #f9fafb; font-family: "Consolas"; font-size: 17px; font-weight: 700; }
+                                            Text { text: "Set STB DNS 2 to 0.0.0.0"; color: #6b7280; font-size: 11px; }
                                         }
                                     }
-                                    CosmicButton {
-                                        label: "Customize Launchers";
-                                        clicked => {
-                                            root.active-tab = 2;
-                                            root.scan-launchers();
+
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        background: #171a23;
+                                        border-radius: 8px;
+                                        border-width: 1px;
+                                        border-color: #252a38;
+                                        VerticalLayout {
+                                            padding: 12px;
+                                            spacing: 4px;
+                                            Text { text: "JHS eMudhra Cert"; color: #9ca3af; font-size: 11px; }
+                                            Text {
+                                                text: root.jhs-cert-ready ? "Ready" : "Missing";
+                                                color: root.jhs-cert-ready ? #34d399 : #f87171;
+                                                font-size: 17px;
+                                                font-weight: 700;
+                                            }
+                                            Text { text: root.jhs-cert-source; color: #6b7280; font-size: 11px; overflow: elide; }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        background: #171a23;
+                                        border-radius: 8px;
+                                        border-width: 1px;
+                                        border-color: #252a38;
+                                        VerticalLayout {
+                                            padding: 12px;
+                                            spacing: 4px;
+                                            Text { text: "Spoofed DNS Hits"; color: #9ca3af; font-size: 11px; }
+                                            Text { text: "" + root.dns-hits; color: #f9fafb; font-family: "Consolas"; font-size: 17px; font-weight: 700; }
+                                            Text { text: root.detected-stb-ip; color: #6b7280; font-size: 11px; overflow: elide; }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        background: #171a23;
+                                        border-radius: 8px;
+                                        border-width: 1px;
+                                        border-color: #252a38;
+                                        VerticalLayout {
+                                            padding: 12px;
+                                            spacing: 4px;
+                                            Text { text: "Port Bindings"; color: #9ca3af; font-size: 11px; }
+                                            Text { text: root.ports-label; color: #f9fafb; font-family: "Consolas"; font-size: 17px; font-weight: 700; }
+                                            Text { text: "DNS :53 · NTP :123 · CWMP"; color: #6b7280; font-size: 11px; }
+                                        }
+                                    }
+                                }
+
+                                // Prescribed STB Static IP Strip
+                                Rectangle {
+                                    background: #151821;
+                                    border-radius: 8px;
+                                    border-width: 1px;
+                                    border-color: #282e3f;
+
+                                    HorizontalLayout {
+                                        padding: 10px;
+                                        spacing: 12px;
+                                        alignment: space-between;
+
+                                        VerticalLayout {
+                                            spacing: 3px;
+                                            horizontal-stretch: 1;
+                                            Text {
+                                                text: "Prescribed STB Static IP Settings (calculated for your subnet):";
+                                                color: #d1d5db;
+                                                font-size: 11.5px;
+                                                font-weight: 600;
+                                            }
+                                            Text {
+                                                text: "IP: " + root.prescribed-stb-ip
+                                                    + "   |   Gateway: " + root.prescribed-gateway
+                                                    + "   |   Prefix: 24   |   DNS 1: " + root.host-ip
+                                                    + "   |   DNS 2: 0.0.0.0";
+                                                color: #93c5fd;
+                                                font-family: "Consolas";
+                                                font-size: 11.5px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+
+                                        ActionButton {
+                                            label: "Copy Values";
+                                            compact: true;
+                                            clicked => { root.copy-prescribed-network(); }
                                         }
                                     }
                                 }
                             }
                         }
 
-                        // Failure Banner
-                        if root.prov-status == "failed" : Rectangle {
-                            background: @linear-gradient(135deg, #431223 0%, #1b0d24 100%);
-                            border-radius: 14px;
+                        if root.ipv6-leak-detected : Rectangle {
+                            background: #291d0e;
+                            border-radius: 10px;
                             border-width: 1px;
-                            border-color: #fb718588;
+                            border-color: #92400e;
 
                             VerticalLayout {
-                                padding: 16px;
-                                spacing: 6px;
+                                padding: 12px;
+                                spacing: 4px;
                                 Text {
-                                    text: root.failure-title;
-                                    color: #fda4af;
-                                    font-size: 15px;
+                                    text: "IPv6 DNS Traffic Detected from STB";
+                                    color: #fbbf24;
+                                    font-size: 13px;
                                     font-weight: 700;
                                 }
                                 Text {
-                                    text: root.failure-reason;
-                                    color: #f4f3ff;
-                                    font-size: 12.5px;
-                                    wrap: word-wrap;
-                                }
-                                Text {
-                                    text: root.failure-fixes-text;
-                                    color: #e2d9f3;
+                                    text: "Your STB is sending IPv6 DNS queries, which can bypass IPv4 DNS spoofing even with the fiber cable unplugged. Disable IPv6 (LAN / RA / DHCPv6) in your router settings and cold-reboot the STB.";
+                                    color: #fde68a;
                                     font-size: 12px;
                                     wrap: word-wrap;
                                 }
                             }
                         }
 
-                        // Hardware Selection + Pipeline + Live Logs Card
-                        Rectangle {
-                            background: @linear-gradient(160deg, #1d1642 0%, #110d29 100%);
-                            border-radius: 16px;
+                        if root.auto-switched-note != "" : Rectangle {
+                            background: #17192b;
+                            border-radius: 10px;
                             border-width: 1px;
-                            border-color: #9a80ff2c;
+                            border-color: #4c3fb5;
+
+                            HorizontalLayout {
+                                padding: 12px;
+                                Text {
+                                    text: root.auto-switched-note;
+                                    color: #c4b5fd;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        if root.prov-status == "success" : Rectangle {
+                            background: #0e2b20;
+                            border-radius: 12px;
+                            border-width: 1px;
+                            border-color: #1f6e4e;
 
                             VerticalLayout {
-                                padding: 18px;
-                                spacing: 14px;
+                                padding: 14px;
+                                spacing: 8px;
+                                Text {
+                                    text: "Provisioning Complete — Jio STB Unlocked & Hardened";
+                                    color: #6ee7b7;
+                                    font-size: 14px;
+                                    font-weight: 700;
+                                }
+                                Text {
+                                    text: root.success-summary-text;
+                                    color: #d1fae5;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    ActionButton {
+                                        label: "Browse Obtainium & Aurora Apps";
+                                        variant: "primary";
+                                        compact: true;
+                                        clicked => { root.active-tab = 1; }
+                                    }
+                                    ActionButton {
+                                        label: "Manage Installed Apps";
+                                        compact: true;
+                                        clicked => {
+                                            root.active-tab = 2;
+                                            root.refresh-packages();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.prov-status == "failed" : Rectangle {
+                            background: #261116;
+                            border-radius: 12px;
+                            border-width: 1px;
+                            border-color: #7f2937;
+
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 6px;
+                                Text {
+                                    text: root.failure-title;
+                                    color: #fda4af;
+                                    font-size: 14px;
+                                    font-weight: 700;
+                                }
+                                Text {
+                                    text: root.failure-reason;
+                                    color: #f3f4f6;
+                                    font-size: 12.5px;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: root.failure-fixes-text;
+                                    color: #e5e7eb;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            background: #12141a;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: #232734;
+                            drop-shadow-blur: 16px;
+                            drop-shadow-color: #00000044;
+                            drop-shadow-offset-y: 4px;
+
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 12px;
 
                                 HorizontalLayout {
                                     alignment: space-between;
                                     Text {
-                                        text: "Select Jio STB Hardware Family";
-                                        color: #dcd6ff;
-                                        font-size: 14px;
-                                        font-weight: 700;
+                                        text: "Hardware Family & Provisioning Pipeline";
+                                        color: #f3f4f6;
+                                        font-size: 13.5px;
+                                        font-weight: 600;
                                         vertical-alignment: center;
                                     }
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        if root.prov-status != "running" : CosmicButton {
-                                            label: "▶  Start Unlocking";
+                                        if root.prov-status != "running" : ActionButton {
+                                            label: "Start Unlocking";
                                             variant: "primary";
                                             clicked => { root.start-provision(); }
                                         }
-                                        if root.prov-status == "running" : CosmicButton {
-                                            label: "■  Stop Servers";
+                                        if root.prov-status == "running" : ActionButton {
+                                            label: "Stop Servers";
                                             variant: "danger";
                                             clicked => { root.stop-provision(); }
                                         }
                                     }
                                 }
 
-                                // JHS vs JMS Cards
                                 HorizontalLayout {
-                                    spacing: 12px;
+                                    spacing: 10px;
 
                                     Rectangle {
                                         horizontal-stretch: 1;
-                                        border-radius: 13px;
+                                        border-radius: 8px;
                                         border-width: 1.5px;
-                                        background: root.selected-family == "jhs" ? #26185c : #0e0b20b8;
-                                        border-color: root.selected-family == "jhs" ? #a855f7 : #9a80ff28;
+                                        background: root.selected-family == "jhs" ? #1b192e : #171a23;
+                                        border-color: root.selected-family == "jhs" ? #6d50f5 : #252a38;
 
                                         TouchArea {
                                             mouse-cursor: pointer;
@@ -864,26 +1027,26 @@ export component MainWindow inherits Window {
                                         }
 
                                         VerticalLayout {
-                                            padding: 14px;
-                                            spacing: 6px;
+                                            padding: 12px;
+                                            spacing: 5px;
                                             HorizontalLayout {
                                                 alignment: space-between;
                                                 Text {
                                                     text: "JHS Series (JHSB200 / JHSC200 / JHSD200)";
-                                                    color: #ffffff;
-                                                    font-size: 13px;
-                                                    font-weight: 700;
+                                                    color: #f9fafb;
+                                                    font-size: 12.5px;
+                                                    font-weight: 600;
                                                 }
                                                 Text {
                                                     text: "JioOS 2.0";
-                                                    color: #c4b5fd;
+                                                    color: #a78bfa;
                                                     font-size: 11px;
                                                     font-weight: 700;
                                                 }
                                             }
                                             Text {
-                                                text: "Uses eMudhra chain (forged_chain.pem), Device.JioSTB.* TR-069 tree, Iwedia OTA freeze, and keeps tr069client active so ADB survives reboots.";
-                                                color: #9892b8;
+                                                text: "eMudhra chain (forged_chain.pem), Device.JioSTB.* TR-069 tree, Iwedia OTA freeze, and tr069client preservation for reboot-persistent ADB. Auto-switches if JMS is detected.";
+                                                color: #9ca3af;
                                                 font-size: 11.5px;
                                                 wrap: word-wrap;
                                             }
@@ -892,10 +1055,10 @@ export component MainWindow inherits Window {
 
                                     Rectangle {
                                         horizontal-stretch: 1;
-                                        border-radius: 13px;
+                                        border-radius: 8px;
                                         border-width: 1.5px;
-                                        background: root.selected-family == "jms" ? #26185c : #0e0b20b8;
-                                        border-color: root.selected-family == "jms" ? #a855f7 : #9a80ff28;
+                                        background: root.selected-family == "jms" ? #1b192e : #171a23;
+                                        border-color: root.selected-family == "jms" ? #6d50f5 : #252a38;
 
                                         TouchArea {
                                             mouse-cursor: pointer;
@@ -903,26 +1066,26 @@ export component MainWindow inherits Window {
                                         }
 
                                         VerticalLayout {
-                                            padding: 14px;
-                                            spacing: 6px;
+                                            padding: 12px;
+                                            spacing: 5px;
                                             HorizontalLayout {
                                                 alignment: space-between;
                                                 Text {
                                                     text: "JMS Series (JMSC200A / JMSB200A / JMSD200A)";
-                                                    color: #ffffff;
-                                                    font-size: 13px;
-                                                    font-weight: 700;
+                                                    color: #f9fafb;
+                                                    font-size: 12.5px;
+                                                    font-weight: 600;
                                                 }
                                                 Text {
                                                     text: "JioOS 1.x";
-                                                    color: #7dd3fc;
+                                                    color: #60a5fa;
                                                     font-size: 11px;
                                                     font-weight: 700;
                                                 }
                                             }
                                             Text {
-                                                text: "Uses legacy RILROOTCA chain (acs_chain.pem), Device.JSTB.* tree, and removes com.jio.tr069client cleanly after unlocking ADB.";
-                                                color: #9892b8;
+                                                text: "Legacy RILROOTCA chain (acs_chain.pem), Device.JSTB.* tree, and clean removal of com.jio.tr069client after ADB unlock. Auto-switches if JHS is detected.";
+                                                color: #9ca3af;
                                                 font-size: 11.5px;
                                                 wrap: word-wrap;
                                             }
@@ -930,39 +1093,37 @@ export component MainWindow inherits Window {
                                     }
                                 }
 
-                                // 5-Step Pipeline
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    StepPill { horizontal-stretch: 1; num: 1; label: "Servers Live"; done: root.prov-status == "success" || root.current-step > 1; current: root.prov-status == "running" && root.current-step == 1; }
-                                    StepPill { horizontal-stretch: 1; num: 2; label: "DNS & NTP"; done: root.prov-status == "success" || root.current-step > 2; current: root.prov-status == "running" && root.current-step == 2; }
-                                    StepPill { horizontal-stretch: 1; num: 3; label: "CWMP TLS"; done: root.prov-status == "success" || root.current-step > 3; current: root.prov-status == "running" && root.current-step == 3; }
-                                    StepPill { horizontal-stretch: 1; num: 4; label: "ADB :5555"; done: root.prov-status == "success" || root.current-step > 4; current: root.prov-status == "running" && root.current-step == 4; }
-                                    StepPill { horizontal-stretch: 1; num: 5; label: "Hardened"; done: root.prov-status == "success"; current: root.prov-status == "running" && root.current-step == 5; }
+                                    PipelineStep { horizontal-stretch: 1; num: 1; label: "Servers Live"; done: root.prov-status == "success" || root.current-step > 1; current: root.prov-status == "running" && root.current-step == 1; }
+                                    PipelineStep { horizontal-stretch: 1; num: 2; label: "DNS & NTP"; done: root.prov-status == "success" || root.current-step > 2; current: root.prov-status == "running" && root.current-step == 2; }
+                                    PipelineStep { horizontal-stretch: 1; num: 3; label: "CWMP Inform"; done: root.prov-status == "success" || root.current-step > 3; current: root.prov-status == "running" && root.current-step == 3; }
+                                    PipelineStep { horizontal-stretch: 1; num: 4; label: "ADB :5555"; done: root.prov-status == "success" || root.current-step > 4; current: root.prov-status == "running" && root.current-step == 4; }
+                                    PipelineStep { horizontal-stretch: 1; num: 5; label: "Hardened"; done: root.prov-status == "success"; current: root.prov-status == "running" && root.current-step == 5; }
                                 }
 
-                                // Live Logs Box
                                 HorizontalLayout {
                                     alignment: space-between;
-                                    Text { text: "Live Diagnostic Logs"; color: #dcd6ff; font-size: 13px; font-weight: 700; }
-                                    Text { text: "Unplug the 12V DC plug for 5s after clicking Start"; color: #9892b8; font-size: 11.5px; }
+                                    Text { text: "Diagnostic Event Log"; color: #e5e7eb; font-size: 12.5px; font-weight: 600; }
+                                    Text { text: "Unplug the 12V DC barrel plug for 5s after clicking Start"; color: #6b7280; font-size: 11.5px; }
                                 }
 
                                 Rectangle {
-                                    height: 230px;
-                                    background: #070513;
-                                    border-radius: 12px;
+                                    height: 220px;
+                                    background: #0b0c10;
+                                    border-radius: 8px;
                                     border-width: 1px;
-                                    border-color: #9a80ff2a;
+                                    border-color: #212531;
 
                                     ScrollView {
                                         VerticalLayout {
-                                            padding: 12px;
+                                            padding: 10px;
                                             TextInput {
                                                 text: root.logs-text;
                                                 read-only: true;
                                                 single-line: false;
                                                 wrap: word-wrap;
-                                                color: #d8d4f4;
+                                                color: #d1d5db;
                                                 font-family: "Consolas";
                                                 font-size: 12px;
                                             }
@@ -974,7 +1135,7 @@ export component MainWindow inherits Window {
                     }
 
                     // ---------------------------------------------------
-                    // PROMINENT CONNECT BANNER ON ALL TOOLBOX TABS
+                    // CONNECT BANNER ON ALL TOOLBOX VIEWS
                     // ---------------------------------------------------
                     if root.active-tab >= 1 : ConnectBanner {
                         ip-text <=> root.stb-ip-input;
@@ -985,97 +1146,290 @@ export component MainWindow inherits Window {
                     }
 
                     // ---------------------------------------------------
-                    // VIEW 1: APP MANAGER & APK SIDELOADER
+                    // VIEW 1: OBTAINIUM & AURORA STORE APK SEARCH + SIDELOAD
                     // ---------------------------------------------------
                     if root.active-tab == 1 : VerticalLayout {
-                        spacing: 16px;
+                        spacing: 14px;
 
-                        // APK Sideloader Card
                         Rectangle {
-                            background: @linear-gradient(160deg, #1d1642 0%, #110d29 100%);
-                            border-radius: 16px;
+                            background: #12141a;
+                            border-radius: 14px;
                             border-width: 1px;
-                            border-color: #9a80ff2c;
+                            border-color: #232734;
+                            drop-shadow-blur: 16px;
+                            drop-shadow-color: #00000044;
+                            drop-shadow-offset-y: 4px;
 
                             VerticalLayout {
-                                padding: 18px;
+                                padding: 14px;
                                 spacing: 12px;
 
                                 HorizontalLayout {
                                     alignment: space-between;
-                                    Text { text: "Sideload APK File (.apk)"; color: #dcd6ff; font-size: 14px; font-weight: 700; vertical-alignment: center; }
-                                    CosmicButton {
+                                    Text {
+                                        text: "Obtainium & Aurora / F-Droid APK Store";
+                                        color: #f3f4f6;
+                                        font-size: 14px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        ActionButton {
+                                            label: "All Sources";
+                                            variant: root.store-source-filter == 0 ? "primary" : "default";
+                                            compact: true;
+                                            clicked => { root.store-source-filter = 0; root.store-filter-changed(); }
+                                        }
+                                        ActionButton {
+                                            label: "Obtainium (GitHub)";
+                                            variant: root.store-source-filter == 1 ? "primary" : "default";
+                                            compact: true;
+                                            clicked => { root.store-source-filter = 1; root.store-filter-changed(); }
+                                        }
+                                        ActionButton {
+                                            label: "Aurora / F-Droid";
+                                            variant: root.store-source-filter == 2 ? "primary" : "default";
+                                            compact: true;
+                                            clicked => { root.store-source-filter = 2; root.store-filter-changed(); }
+                                        }
+                                    }
+                                }
+
+                                // Search Input Bar
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    LineEdit {
+                                        text <=> root.store-query;
+                                        placeholder-text: "Search app name (e.g. smarttube, kodi, vlc, proton) or paste GitHub repo URL (owner/repo)...";
+                                        horizontal-stretch: 1;
+                                        accepted(val) => { root.store-search(val); }
+                                    }
+                                    ActionButton {
+                                        label: root.store-loading ? "Searching..." : "Search APKs";
+                                        variant: "primary";
+                                        enabled: !root.store-loading;
+                                        clicked => { root.store-search(root.store-query); }
+                                    }
+                                    ActionButton {
+                                        label: "TV Essentials";
+                                        compact: false;
+                                        clicked => {
+                                            root.store-query = "";
+                                            root.store-search("");
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    text: root.store-status;
+                                    color: #9ca3af;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+
+                                // Results List
+                                Rectangle {
+                                    height: 410px;
+                                    background: #0b0c10;
+                                    border-radius: 8px;
+                                    border-width: 1px;
+                                    border-color: #212531;
+
+                                    ScrollView {
+                                        VerticalLayout {
+                                            padding: 8px;
+                                            spacing: 8px;
+                                            alignment: start;
+
+                                            if root.store-results.length == 0 : Text {
+                                                text: "No apps matched your filter. Click TV Essentials or search another keyword.";
+                                                color: #6b7280;
+                                                font-size: 12.5px;
+                                                horizontal-alignment: center;
+                                            }
+
+                                            for app in root.store-results : Rectangle {
+                                                height: 68px;
+                                                border-radius: 8px;
+                                                background: #14171f;
+                                                border-width: 1px;
+                                                border-color: #232836;
+
+                                                HorizontalLayout {
+                                                    padding-left: 12px;
+                                                    padding-right: 10px;
+                                                    spacing: 12px;
+
+                                                    VerticalLayout {
+                                                        alignment: center;
+                                                        spacing: 3px;
+                                                        horizontal-stretch: 1;
+
+                                                        HorizontalLayout {
+                                                            spacing: 8px;
+                                                            alignment: start;
+
+                                                            Text {
+                                                                text: app.name;
+                                                                color: #f9fafb;
+                                                                font-size: 13px;
+                                                                font-weight: 600;
+                                                                vertical-alignment: center;
+                                                            }
+
+                                                            Rectangle {
+                                                                height: 19px;
+                                                                border-radius: 4px;
+                                                                y: (parent.height - self.height) / 2;
+                                                                background: app.source == "Obtainium" ? #1e1b33 : #132536;
+                                                                border-width: 1px;
+                                                                border-color: app.source == "Obtainium" ? #4c3fb5 : #264869;
+
+                                                                HorizontalLayout {
+                                                                    padding-left: 6px;
+                                                                    padding-right: 6px;
+                                                                    Text {
+                                                                        text: app.source;
+                                                                        color: app.source == "Obtainium" ? #c4b5fd : #7dd3fc;
+                                                                        font-size: 10px;
+                                                                        font-weight: 700;
+                                                                        vertical-alignment: center;
+                                                                    }
+                                                                }
+                                                            }
+
+                                                            Text {
+                                                                text: app.pkg-id;
+                                                                color: #6b7280;
+                                                                font-family: "Consolas";
+                                                                font-size: 11px;
+                                                                vertical-alignment: center;
+                                                                overflow: elide;
+                                                            }
+                                                        }
+
+                                                        Text {
+                                                            text: app.summary;
+                                                            color: #9ca3af;
+                                                            font-size: 11.5px;
+                                                            overflow: elide;
+                                                        }
+                                                    }
+
+                                                    HorizontalLayout {
+                                                        spacing: 6px;
+                                                        ActionButton {
+                                                            label: "Save APK";
+                                                            compact: true;
+                                                            clicked => { root.store-download-only(app.index); }
+                                                        }
+                                                        ActionButton {
+                                                            label: "Sideload to STB";
+                                                            variant: "primary";
+                                                            compact: true;
+                                                            clicked => { root.store-install-app(app.index); }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---------------------------------------------------
+                    // VIEW 2: INSTALLED APPS & LOCAL APK SIDELOADER
+                    // ---------------------------------------------------
+                    if root.active-tab == 2 : VerticalLayout {
+                        spacing: 14px;
+
+                        Rectangle {
+                            background: #12141a;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: #232734;
+
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 10px;
+
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text { text: "Sideload Local APK File (.apk)"; color: #f3f4f6; font-size: 13.5px; font-weight: 600; vertical-alignment: center; }
+                                    ActionButton {
                                         label: "Browse .apk File...";
                                         variant: "primary";
+                                        compact: true;
                                         clicked => { root.browse-apk(); }
                                     }
                                 }
 
                                 Text {
                                     text: root.upload-status;
-                                    color: #9892b8;
+                                    color: #9ca3af;
                                     font-size: 12px;
                                     wrap: word-wrap;
                                 }
 
                                 HorizontalLayout {
-                                    spacing: 10px;
+                                    spacing: 8px;
                                     LineEdit {
                                         text <=> root.apk-path-input;
                                         placeholder-text: "Or paste full local path (e.g. C:\\Downloads\\SmartTube.apk)";
                                         horizontal-stretch: 1;
                                         accepted(val) => { root.install-apk-path(val); }
                                     }
-                                    CosmicButton {
+                                    ActionButton {
                                         label: "Install from Path";
-                                        variant: "emerald";
+                                        variant: "success";
                                         clicked => { root.install-apk-path(root.apk-path-input); }
                                     }
                                 }
                             }
                         }
 
-                        // Package Table Card
                         Rectangle {
-                            background: @linear-gradient(160deg, #1d1642 0%, #110d29 100%);
-                            border-radius: 16px;
+                            background: #12141a;
+                            border-radius: 14px;
                             border-width: 1px;
-                            border-color: #9a80ff2c;
+                            border-color: #232734;
 
                             VerticalLayout {
-                                padding: 18px;
-                                spacing: 12px;
+                                padding: 14px;
+                                spacing: 10px;
 
-                                // Filter Tabs
                                 HorizontalLayout {
-                                    spacing: 8px;
-                                    CosmicButton {
+                                    spacing: 6px;
+                                    ActionButton {
                                         label: "All Removable";
                                         variant: root.app-filter-tab == 0 ? "primary" : "default";
                                         compact: true;
                                         clicked => { root.app-filter-tab = 0; root.filter-packages-changed(); }
                                     }
-                                    CosmicButton {
+                                    ActionButton {
                                         label: "Sideloaded (-3)";
                                         variant: root.app-filter-tab == 1 ? "primary" : "default";
                                         compact: true;
                                         clicked => { root.app-filter-tab = 1; root.filter-packages-changed(); }
                                     }
-                                    CosmicButton {
+                                    ActionButton {
                                         label: "Unbound / Restore";
                                         variant: root.app-filter-tab == 2 ? "primary" : "default";
                                         compact: true;
                                         clicked => { root.app-filter-tab = 2; root.filter-packages-changed(); }
                                     }
-                                    CosmicButton {
+                                    ActionButton {
                                         label: "Known Bloat & Ads";
                                         variant: root.app-filter-tab == 3 ? "primary" : "default";
                                         compact: true;
                                         clicked => { root.app-filter-tab = 3; root.filter-packages-changed(); }
                                     }
                                     Rectangle { horizontal-stretch: 1; }
-                                    CosmicButton {
-                                        label: "↻  Refresh Packages";
+                                    ActionButton {
+                                        label: "Refresh Packages";
                                         compact: true;
                                         clicked => { root.refresh-packages(); }
                                     }
@@ -1090,13 +1444,12 @@ export component MainWindow inherits Window {
                                     }
                                 }
 
-                                // Package List
                                 Rectangle {
-                                    height: 360px;
-                                    background: #0b081b;
-                                    border-radius: 12px;
+                                    height: 350px;
+                                    background: #0b0c10;
+                                    border-radius: 8px;
                                     border-width: 1px;
-                                    border-color: #9a80ff22;
+                                    border-color: #212531;
 
                                     ScrollView {
                                         VerticalLayout {
@@ -1108,28 +1461,28 @@ export component MainWindow inherits Window {
                                                 text: root.stb-connected
                                                     ? "No matching packages in this tab. Click Refresh Packages."
                                                     : "Connect to your Jio STB above, then click Refresh Packages.";
-                                                color: #9892b8;
+                                                color: #6b7280;
                                                 font-size: 12.5px;
                                                 horizontal-alignment: center;
                                             }
 
                                             for pkg in root.filtered-packages : Rectangle {
-                                                height: 44px;
-                                                border-radius: 10px;
-                                                background: #140f2e;
+                                                height: 40px;
+                                                border-radius: 6px;
+                                                background: #14171f;
                                                 border-width: 1px;
-                                                border-color: #9a80ff1e;
+                                                border-color: #222632;
 
                                                 HorizontalLayout {
-                                                    padding-left: 12px;
-                                                    padding-right: 10px;
-                                                    spacing: 10px;
+                                                    padding-left: 10px;
+                                                    padding-right: 8px;
+                                                    spacing: 8px;
 
                                                     Text {
                                                         text: pkg.name;
-                                                        color: #f4f3ff;
+                                                        color: #f3f4f6;
                                                         font-family: "Consolas";
-                                                        font-size: 12.5px;
+                                                        font-size: 12px;
                                                         font-weight: 600;
                                                         vertical-alignment: center;
                                                         horizontal-stretch: 1;
@@ -1137,18 +1490,18 @@ export component MainWindow inherits Window {
                                                     }
 
                                                     Rectangle {
-                                                        width: 82px;
-                                                        height: 22px;
-                                                        border-radius: 11px;
+                                                        width: 78px;
+                                                        height: 20px;
+                                                        border-radius: 4px;
                                                         y: (parent.height - self.height) / 2;
-                                                        background: pkg.category == "user" ? #38bdf828
-                                                            : pkg.category == "bloat" ? #f43f5e2c : #8b5cf62c;
+                                                        background: pkg.category == "user" ? #172554
+                                                            : pkg.category == "bloat" ? #2a1218 : #1e1b2e;
                                                         Text {
                                                             text: pkg.category == "user" ? "Sideloaded"
                                                                 : pkg.category == "bloat" ? "Bloat / Ad" : "Preloaded";
-                                                            color: pkg.category == "user" ? #7dd3fc
-                                                                : pkg.category == "bloat" ? #fda4af : #ddd6fe;
-                                                            font-size: 10.5px;
+                                                            color: pkg.category == "user" ? #93c5fd
+                                                                : pkg.category == "bloat" ? #fda4af : #c4b5fd;
+                                                            font-size: 10px;
                                                             font-weight: 700;
                                                             horizontal-alignment: center;
                                                             vertical-alignment: center;
@@ -1156,15 +1509,15 @@ export component MainWindow inherits Window {
                                                     }
 
                                                     Rectangle {
-                                                        width: 68px;
-                                                        height: 22px;
-                                                        border-radius: 11px;
+                                                        width: 64px;
+                                                        height: 20px;
+                                                        border-radius: 4px;
                                                         y: (parent.height - self.height) / 2;
-                                                        background: pkg.is-active ? #10b9812a : #8b5cf62c;
+                                                        background: pkg.is-active ? #0e2b20 : #1e1b2e;
                                                         Text {
                                                             text: pkg.status;
-                                                            color: pkg.is-active ? #6ee7b7 : #ddd6fe;
-                                                            font-size: 10.5px;
+                                                            color: pkg.is-active ? #6ee7b7 : #c4b5fd;
+                                                            font-size: 10px;
                                                             font-weight: 700;
                                                             horizontal-alignment: center;
                                                             vertical-alignment: center;
@@ -1173,12 +1526,12 @@ export component MainWindow inherits Window {
 
                                                     if pkg.is-active : HorizontalLayout {
                                                         spacing: 6px;
-                                                        CosmicButton {
+                                                        ActionButton {
                                                             label: "Backup";
                                                             compact: true;
                                                             clicked => { root.backup-package(pkg.name); }
                                                         }
-                                                        CosmicButton {
+                                                        ActionButton {
                                                             label: "Uninstall";
                                                             variant: "danger";
                                                             compact: true;
@@ -1186,9 +1539,9 @@ export component MainWindow inherits Window {
                                                         }
                                                     }
 
-                                                    if !pkg.is-active : CosmicButton {
+                                                    if !pkg.is-active : ActionButton {
                                                         label: "Restore";
-                                                        variant: "emerald";
+                                                        variant: "success";
                                                         compact: true;
                                                         clicked => { root.restore-package(pkg.name); }
                                                     }
@@ -1202,31 +1555,30 @@ export component MainWindow inherits Window {
                     }
 
                     // ---------------------------------------------------
-                    // VIEW 2: LAUNCHERS & SHIELD
+                    // VIEW 3: LAUNCHERS & SHIELD
                     // ---------------------------------------------------
-                    if root.active-tab == 2 : VerticalLayout {
-                        spacing: 16px;
+                    if root.active-tab == 3 : VerticalLayout {
+                        spacing: 14px;
 
                         HorizontalLayout {
-                            spacing: 16px;
+                            spacing: 14px;
 
-                            // Custom Launcher Card
                             Rectangle {
                                 horizontal-stretch: 1;
-                                background: @linear-gradient(160deg, #1d1642 0%, #110d29 100%);
-                                border-radius: 16px;
+                                background: #12141a;
+                                border-radius: 14px;
                                 border-width: 1px;
-                                border-color: #9a80ff2c;
+                                border-color: #232734;
 
                                 VerticalLayout {
-                                    padding: 18px;
-                                    spacing: 12px;
+                                    padding: 14px;
+                                    spacing: 10px;
 
                                     HorizontalLayout {
                                         alignment: space-between;
-                                        Text { text: "Custom Home Launcher Switcher"; color: #dcd6ff; font-size: 14px; font-weight: 700; vertical-alignment: center; }
-                                        CosmicButton {
-                                            label: "↻  Scan";
+                                        Text { text: "Custom Home Launcher Switcher"; color: #f3f4f6; font-size: 13.5px; font-weight: 600; vertical-alignment: center; }
+                                        ActionButton {
+                                            label: "Scan";
                                             compact: true;
                                             clicked => { root.scan-launchers(); }
                                         }
@@ -1234,31 +1586,31 @@ export component MainWindow inherits Window {
 
                                     if root.launchers.length == 0 : Text {
                                         text: "Click Scan to list installed third-party HOME launchers.";
-                                        color: #9892b8;
+                                        color: #6b7280;
                                         font-size: 12px;
                                     }
 
                                     for comp in root.launchers : Rectangle {
-                                        height: 40px;
-                                        border-radius: 10px;
-                                        background: #0e0b20cc;
+                                        height: 36px;
+                                        border-radius: 6px;
+                                        background: #171a23;
                                         border-width: 1px;
-                                        border-color: #9a80ff26;
+                                        border-color: #252a38;
 
                                         HorizontalLayout {
                                             padding-left: 10px;
-                                            padding-right: 8px;
+                                            padding-right: 6px;
                                             spacing: 8px;
                                             Text {
                                                 text: comp;
-                                                color: #e4e0ff;
+                                                color: #e5e7eb;
                                                 font-family: "Consolas";
                                                 font-size: 11.5px;
                                                 vertical-alignment: center;
                                                 horizontal-stretch: 1;
                                                 overflow: elide;
                                             }
-                                            CosmicButton {
+                                            ActionButton {
                                                 label: "Activate";
                                                 variant: "primary";
                                                 compact: true;
@@ -1274,7 +1626,7 @@ export component MainWindow inherits Window {
                                             placeholder-text: "package/.Activity";
                                             horizontal-stretch: 1;
                                         }
-                                        CosmicButton {
+                                        ActionButton {
                                             label: "Set Home";
                                             variant: "primary";
                                             clicked => { root.activate-launcher(root.custom-launcher-input); }
@@ -1283,12 +1635,12 @@ export component MainWindow inherits Window {
 
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        CosmicButton {
+                                        ActionButton {
                                             label: "Supercharge tvOS Launcher";
                                             variant: "primary";
                                             clicked => { root.supercharge-tvos(); }
                                         }
-                                        CosmicButton {
+                                        ActionButton {
                                             label: "Kill Jio Launchers";
                                             variant: "danger";
                                             clicked => { root.fix-home(); }
@@ -1297,35 +1649,34 @@ export component MainWindow inherits Window {
                                 }
                             }
 
-                            // Ad-Free & Auto-Redownload Shield Card
                             Rectangle {
                                 horizontal-stretch: 1;
-                                background: @linear-gradient(160deg, #1d1642 0%, #110d29 100%);
-                                border-radius: 16px;
+                                background: #12141a;
+                                border-radius: 14px;
                                 border-width: 1px;
-                                border-color: #9a80ff2c;
+                                border-color: #232734;
 
                                 VerticalLayout {
-                                    padding: 18px;
-                                    spacing: 12px;
+                                    padding: 14px;
+                                    spacing: 10px;
 
-                                    Text { text: "Ad-Free & Auto-Redownload Shield"; color: #dcd6ff; font-size: 14px; font-weight: 700; }
+                                    Text { text: "Ad-Free & Auto-Redownload Shield"; color: #f3f4f6; font-size: 13.5px; font-weight: 600; }
                                     Text {
                                         text: "Neutralizes Jio boot ad injectors, screensaver promos, Iwedia OTA daemons, and blocks silent app redownloads (like ETV) while keeping JHS tr069client safe.";
-                                        color: #9892b8;
+                                        color: #9ca3af;
                                         font-size: 12px;
                                         wrap: word-wrap;
                                     }
 
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        CosmicButton {
+                                        ActionButton {
                                             label: "Remove Boot Ads & Promos";
-                                            variant: "emerald";
+                                            variant: "success";
                                             clicked => { root.remove-ads(); }
                                         }
-                                        CosmicButton {
-                                            label: "Block ETV & Auto-Redownloads";
+                                        ActionButton {
+                                            label: "Block Auto-Redownloads";
                                             variant: "primary";
                                             clicked => { root.block-redownloads(root.block-keyword-input); }
                                         }
@@ -1339,32 +1690,31 @@ export component MainWindow inherits Window {
                             }
                         }
 
-                        // Last Action Output
                         Rectangle {
-                            background: @linear-gradient(160deg, #1d1642 0%, #110d29 100%);
-                            border-radius: 16px;
+                            background: #12141a;
+                            border-radius: 14px;
                             border-width: 1px;
-                            border-color: #9a80ff2c;
+                            border-color: #232734;
 
                             VerticalLayout {
-                                padding: 16px;
-                                spacing: 10px;
-                                Text { text: "Last Action Output"; color: #dcd6ff; font-size: 13.5px; font-weight: 700; }
+                                padding: 14px;
+                                spacing: 8px;
+                                Text { text: "Action Output"; color: #f3f4f6; font-size: 13px; font-weight: 600; }
                                 Rectangle {
-                                    height: 170px;
-                                    background: #070513;
-                                    border-radius: 12px;
+                                    height: 165px;
+                                    background: #0b0c10;
+                                    border-radius: 8px;
                                     border-width: 1px;
-                                    border-color: #9a80ff28;
+                                    border-color: #212531;
                                     ScrollView {
                                         VerticalLayout {
-                                            padding: 12px;
+                                            padding: 10px;
                                             TextInput {
                                                 text: root.shield-output;
                                                 read-only: true;
                                                 single-line: false;
                                                 wrap: word-wrap;
-                                                color: #d8d4f4;
+                                                color: #d1d5db;
                                                 font-family: "Consolas";
                                                 font-size: 12px;
                                             }
@@ -1376,80 +1726,80 @@ export component MainWindow inherits Window {
                     }
 
                     // ---------------------------------------------------
-                    // VIEW 3: TWEAKS & REMOTE
+                    // VIEW 4: TWEAKS & REMOTE
                     // ---------------------------------------------------
-                    if root.active-tab == 3 : VerticalLayout {
-                        spacing: 16px;
+                    if root.active-tab == 4 : VerticalLayout {
+                        spacing: 14px;
 
                         HorizontalLayout {
-                            spacing: 16px;
+                            spacing: 14px;
 
                             Rectangle {
                                 horizontal-stretch: 1;
-                                background: @linear-gradient(160deg, #1d1642 0%, #110d29 100%);
-                                border-radius: 16px;
+                                background: #12141a;
+                                border-radius: 14px;
                                 border-width: 1px;
-                                border-color: #9a80ff2c;
+                                border-color: #232734;
 
                                 VerticalLayout {
-                                    padding: 18px;
-                                    spacing: 12px;
-                                    Text { text: "Performance & RAM Booster"; color: #dcd6ff; font-size: 14px; font-weight: 700; }
-                                    Text { text: "Adjust Android TV animation scales, trim package caches, and clear idle background tasks."; color: #9892b8; font-size: 12px; wrap: word-wrap; }
+                                    padding: 14px;
+                                    spacing: 10px;
+                                    Text { text: "Performance & RAM Booster"; color: #f3f4f6; font-size: 13.5px; font-weight: 600; }
+                                    Text { text: "Adjust Android TV animation scales, trim package caches, and clear idle background tasks."; color: #9ca3af; font-size: 12px; wrap: word-wrap; }
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        CosmicButton { horizontal-stretch: 1; label: "0.5x Fast"; variant: "primary"; clicked => { root.boost-perf("0.5"); } }
-                                        CosmicButton { horizontal-stretch: 1; label: "0.0x Instant"; clicked => { root.boost-perf("0.0"); } }
-                                        CosmicButton { horizontal-stretch: 1; label: "1.0x Stock"; clicked => { root.boost-perf("1.0"); } }
+                                        ActionButton { horizontal-stretch: 1; label: "0.5x Fast"; variant: "primary"; clicked => { root.boost-perf("0.5"); } }
+                                        ActionButton { horizontal-stretch: 1; label: "0.0x Instant"; clicked => { root.boost-perf("0.0"); } }
+                                        ActionButton { horizontal-stretch: 1; label: "1.0x Stock"; clicked => { root.boost-perf("1.0"); } }
                                     }
                                 }
                             }
 
                             Rectangle {
                                 horizontal-stretch: 1;
-                                background: @linear-gradient(160deg, #1d1642 0%, #110d29 100%);
-                                border-radius: 16px;
+                                background: #12141a;
+                                border-radius: 14px;
                                 border-width: 1px;
-                                border-color: #9a80ff2c;
+                                border-color: #232734;
 
                                 VerticalLayout {
-                                    padding: 18px;
-                                    spacing: 12px;
-                                    Text { text: "System-Wide Private DNS (DoT)"; color: #dcd6ff; font-size: 14px; font-weight: 700; }
-                                    Text { text: "Block ads and trackers across every TV app using DNS-over-TLS."; color: #9892b8; font-size: 12px; wrap: word-wrap; }
+                                    padding: 14px;
+                                    spacing: 10px;
+                                    Text { text: "System-Wide Private DNS (DoT)"; color: #f3f4f6; font-size: 13.5px; font-weight: 600; }
+                                    Text { text: "Block ads and trackers across every TV app using DNS-over-TLS."; color: #9ca3af; font-size: 12px; wrap: word-wrap; }
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        CosmicButton { label: "AdGuard"; variant: "emerald"; clicked => { root.set-private-dns("dns.adguard-dns.com"); } }
-                                        CosmicButton { label: "Cloudflare"; clicked => { root.set-private-dns("one.one.one.one"); } }
-                                        CosmicButton { label: "Google"; clicked => { root.set-private-dns("dns.google"); } }
-                                        CosmicButton { label: "Turn Off"; variant: "danger"; clicked => { root.set-private-dns(""); } }
+                                        ActionButton { label: "AdGuard"; variant: "success"; clicked => { root.set-private-dns("dns.adguard-dns.com"); } }
+                                        ActionButton { label: "Cloudflare"; clicked => { root.set-private-dns("one.one.one.one"); } }
+                                        ActionButton { label: "Google"; clicked => { root.set-private-dns("dns.google"); } }
+                                        ActionButton { label: "Turn Off"; variant: "danger"; clicked => { root.set-private-dns(""); } }
                                     }
                                 }
                             }
                         }
 
                         HorizontalLayout {
-                            spacing: 16px;
+                            spacing: 14px;
 
                             Rectangle {
                                 horizontal-stretch: 1;
-                                background: @linear-gradient(160deg, #1d1642 0%, #110d29 100%);
-                                border-radius: 16px;
+                                background: #12141a;
+                                border-radius: 14px;
                                 border-width: 1px;
-                                border-color: #9a80ff2c;
+                                border-color: #232734;
 
                                 VerticalLayout {
-                                    padding: 18px;
-                                    spacing: 12px;
-                                    Text { text: "Remote Helper & Live TV Screenshot"; color: #dcd6ff; font-size: 14px; font-weight: 700; }
+                                    padding: 14px;
+                                    spacing: 10px;
+                                    Text { text: "Remote Helper & Live TV Screenshot"; color: #f3f4f6; font-size: 13.5px; font-weight: 600; }
 
                                     HorizontalLayout {
-                                        spacing: 8px;
-                                        CosmicButton { label: "Settings"; compact: true; clicked => { root.remote-action("settings", ""); } }
-                                        CosmicButton { label: "Dev Options"; compact: true; clicked => { root.remote-action("dev_options", ""); } }
-                                        CosmicButton { label: "Home Key"; compact: true; clicked => { root.remote-action("home", ""); } }
-                                        CosmicButton { label: "Back Key"; compact: true; clicked => { root.remote-action("back", ""); } }
-                                        CosmicButton { label: "Capture Screen"; variant: "primary"; compact: true; clicked => { root.capture-screenshot(); } }
+                                        spacing: 6px;
+                                        ActionButton { label: "Settings"; compact: true; clicked => { root.remote-action("settings", ""); } }
+                                        ActionButton { label: "Dev Options"; compact: true; clicked => { root.remote-action("dev_options", ""); } }
+                                        ActionButton { label: "Home Key"; compact: true; clicked => { root.remote-action("home", ""); } }
+                                        ActionButton { label: "Back Key"; compact: true; clicked => { root.remote-action("back", ""); } }
+                                        ActionButton { label: "Capture Screen"; variant: "primary"; compact: true; clicked => { root.capture-screenshot(); } }
                                     }
 
                                     HorizontalLayout {
@@ -1460,7 +1810,7 @@ export component MainWindow inherits Window {
                                             horizontal-stretch: 1;
                                             accepted(val) => { root.remote-action("text", val); }
                                         }
-                                        CosmicButton {
+                                        ActionButton {
                                             label: "Send Text";
                                             variant: "primary";
                                             clicked => { root.remote-action("text", root.tv-text-input); }
@@ -1469,10 +1819,10 @@ export component MainWindow inherits Window {
 
                                     if root.has-screenshot : Rectangle {
                                         height: 220px;
-                                        background: #070513;
-                                        border-radius: 10px;
+                                        background: #0b0c10;
+                                        border-radius: 8px;
                                         border-width: 1px;
-                                        border-color: #9a80ff38;
+                                        border-color: #ffffff1a;
                                         Image {
                                             source: root.screenshot-image;
                                             image-fit: contain;
@@ -1485,24 +1835,24 @@ export component MainWindow inherits Window {
 
                             Rectangle {
                                 horizontal-stretch: 1;
-                                background: @linear-gradient(160deg, #1d1642 0%, #110d29 100%);
-                                border-radius: 16px;
+                                background: #12141a;
+                                border-radius: 14px;
                                 border-width: 1px;
-                                border-color: #9a80ff2c;
+                                border-color: #232734;
 
                                 VerticalLayout {
-                                    padding: 18px;
-                                    spacing: 12px;
-                                    Text { text: "Power & ADB Daemon"; color: #dcd6ff; font-size: 14px; font-weight: 700; }
+                                    padding: 14px;
+                                    spacing: 10px;
+                                    Text { text: "Power & ADB Daemon"; color: #f3f4f6; font-size: 13.5px; font-weight: 600; }
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        CosmicButton { horizontal-stretch: 1; label: "Normal Reboot"; variant: "primary"; clicked => { root.reboot-stb("normal"); } }
-                                        CosmicButton { horizontal-stretch: 1; label: "Restart ADB :5555"; variant: "emerald"; clicked => { root.reboot-stb("tcpip"); } }
+                                        ActionButton { horizontal-stretch: 1; label: "Normal Reboot"; variant: "primary"; clicked => { root.reboot-stb("normal"); } }
+                                        ActionButton { horizontal-stretch: 1; label: "Restart ADB :5555"; variant: "success"; clicked => { root.reboot-stb("tcpip"); } }
                                     }
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        CosmicButton { horizontal-stretch: 1; label: "Recovery Mode"; clicked => { root.reboot-stb("recovery"); } }
-                                        CosmicButton { horizontal-stretch: 1; label: "Bootloader"; variant: "danger"; clicked => { root.reboot-stb("bootloader"); } }
+                                        ActionButton { horizontal-stretch: 1; label: "Recovery Mode"; clicked => { root.reboot-stb("recovery"); } }
+                                        ActionButton { horizontal-stretch: 1; label: "Bootloader"; variant: "danger"; clicked => { root.reboot-stb("bootloader"); } }
                                     }
                                 }
                             }
@@ -1510,41 +1860,42 @@ export component MainWindow inherits Window {
                     }
 
                     // ---------------------------------------------------
-                    // VIEW 4: ADVANCED ADB TERMINAL
+                    // VIEW 5: ADVANCED ADB TERMINAL
                     // ---------------------------------------------------
-                    if root.active-tab == 4 : VerticalLayout {
-                        spacing: 12px;
+                    if root.active-tab == 5 : VerticalLayout {
+                        spacing: 10px;
 
                         HorizontalLayout {
                             spacing: 6px;
-                            CosmicButton { label: "devices"; compact: true; clicked => { root.run-term-cmd("devices"); } }
-                            CosmicButton { label: "model"; compact: true; clicked => { root.run-term-cmd("shell getprop ro.product.model"); } }
-                            CosmicButton { label: "android ver"; compact: true; clicked => { root.run-term-cmd("shell getprop ro.build.version.release"); } }
-                            CosmicButton { label: "user apps"; compact: true; clicked => { root.run-term-cmd("shell pm list packages -3"); } }
-                            CosmicButton { label: "current home"; compact: true; clicked => { root.run-term-cmd("shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME"); } }
-                            CosmicButton { label: "wm size"; compact: true; clicked => { root.run-term-cmd("shell wm size"); } }
-                            CosmicButton { label: "Clear"; variant: "danger"; compact: true; clicked => { root.clear-term(); } }
+                            ActionButton { label: "devices"; compact: true; clicked => { root.run-term-cmd("devices"); } }
+                            ActionButton { label: "model"; compact: true; clicked => { root.run-term-cmd("shell getprop ro.product.model"); } }
+                            ActionButton { label: "android ver"; compact: true; clicked => { root.run-term-cmd("shell getprop ro.build.version.release"); } }
+                            ActionButton { label: "user apps"; compact: true; clicked => { root.run-term-cmd("shell pm list packages -3"); } }
+                            ActionButton { label: "current home"; compact: true; clicked => { root.run-term-cmd("shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME"); } }
+                            ActionButton { label: "wm size"; compact: true; clicked => { root.run-term-cmd("shell wm size"); } }
+                            ActionButton { label: "Clear"; variant: "danger"; compact: true; clicked => { root.clear-term(); } }
                         }
 
                         Rectangle {
                             height: 440px;
-                            background: #060411;
-                            border-radius: 14px;
+                            background: #0b0c10;
+                            border-radius: 12px;
                             border-width: 1px;
-                            border-color: #a78bfa55;
+                            border-color: #252934;
 
                             VerticalLayout {
                                 Rectangle {
-                                    height: 36px;
-                                    background: #181234;
+                                    height: 34px;
+                                    background: #13151d;
                                     HorizontalLayout {
                                         padding-left: 14px;
                                         padding-right: 14px;
                                         alignment: space-between;
-                                        Text { text: "FerroSTB Embedded ADB Shell"; color: #9892b8; font-size: 12px; vertical-alignment: center; }
+                                        Text { text: "FerroSTB Embedded ADB Shell"; color: #9ca3af; font-size: 12px; vertical-alignment: center; }
                                         Text {
                                             text: root.stb-connected ? ("Target: " + root.active-target) : "Target: none";
-                                            color: #c4b5fd;
+                                            color: #a78bfa;
+                                            font-family: "Consolas";
                                             font-size: 12px;
                                             font-weight: 600;
                                             vertical-alignment: center;
@@ -1561,23 +1912,23 @@ export component MainWindow inherits Window {
                                             read-only: true;
                                             single-line: false;
                                             wrap: word-wrap;
-                                            color: #d8d4f4;
+                                            color: #e5e7eb;
                                             font-family: "Consolas";
-                                            font-size: 12.5px;
+                                            font-size: 12px;
                                         }
                                     }
                                 }
 
                                 Rectangle {
-                                    height: 48px;
-                                    background: #120e28;
+                                    height: 44px;
+                                    background: #12141b;
                                     HorizontalLayout {
-                                        padding-left: 14px;
-                                        padding-right: 10px;
+                                        padding-left: 12px;
+                                        padding-right: 8px;
                                         spacing: 8px;
                                         Text {
                                             text: "adb >";
-                                            color: #a855f7;
+                                            color: #8b5cf6;
                                             font-family: "Consolas";
                                             font-weight: 700;
                                             vertical-alignment: center;
@@ -1588,7 +1939,7 @@ export component MainWindow inherits Window {
                                             horizontal-stretch: 1;
                                             accepted(val) => { root.run-term-cmd(val); }
                                         }
-                                        CosmicButton {
+                                        ActionButton {
                                             label: "Run";
                                             variant: "primary";
                                             compact: true;
@@ -1604,35 +1955,38 @@ export component MainWindow inherits Window {
         }
     }
 
-    // Floating Toast Banner (bottom-right)
+    // Floating Toast Notification
     if root.toast-visible : Rectangle {
-        x: parent.width - self.width - 22px;
-        y: parent.height - self.height - 22px;
-        width: 420px;
-        height: 46px;
-        border-radius: 12px;
-        background: #1a133be8;
-        border-width: 1.5px;
-        border-color: #a855f7cc;
+        x: parent.width - self.width - 20px;
+        y: parent.height - self.height - 20px;
+        width: 440px;
+        height: 44px;
+        border-radius: 10px;
+        background: #181b24;
+        border-width: 1px;
+        border-color: #383e52;
+        drop-shadow-blur: 18px;
+        drop-shadow-color: #00000088;
+        drop-shadow-offset-y: 6px;
 
         HorizontalLayout {
             padding-left: 14px;
-            padding-right: 10px;
+            padding-right: 8px;
             spacing: 8px;
             alignment: space-between;
 
             Text {
                 text: root.toast-message;
-                color: #ffffff;
-                font-size: 12.5px;
-                font-weight: 600;
+                color: #f9fafb;
+                font-size: 12px;
+                font-weight: 500;
                 vertical-alignment: center;
                 overflow: elide;
                 horizontal-stretch: 1;
             }
 
-            CosmicButton {
-                label: "×";
+            ActionButton {
+                label: "Dismiss";
                 compact: true;
                 clicked => { root.dismiss-toast(); }
             }

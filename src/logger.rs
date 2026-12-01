@@ -1,5 +1,6 @@
 use serde::Serialize;
 use std::collections::VecDeque;
+use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -27,6 +28,10 @@ pub struct ProvisionSnapshot {
     pub status: String, // idle | running | success | failed
     pub family: String, // jhs | jms
     pub host_ip: String,
+    pub prescribed_stb_ip: String,
+    pub prescribed_gateway: String,
+    pub ipv6_leak_detected: bool,
+    pub auto_switched_note: String,
     pub jhs_cert_ready: bool,
     pub jhs_cert_source: String,
     pub active_target: Option<String>,
@@ -54,6 +59,10 @@ pub struct InnerState {
     pub status: String,
     pub family: String,
     pub host_ip: String,
+    pub prescribed_stb_ip: String,
+    pub prescribed_gateway: String,
+    pub ipv6_leak_detected: bool,
+    pub auto_switched_note: String,
     pub jhs_cert_ready: bool,
     pub jhs_cert_source: String,
     pub active_target: Option<String>,
@@ -79,6 +88,24 @@ pub struct InnerState {
     pub bg_tasks: Vec<JoinHandle<()>>,
 }
 
+pub fn prescribe_subnet_values(host_ip_str: &str, detected_stb: Option<&str>) -> (String, String) {
+    if let Ok(ip) = host_ip_str.trim().parse::<Ipv4Addr>() {
+        let [a, b, c, d] = ip.octets();
+        let gateway = format!("{}.{}.{}.1", a, b, c);
+        if let Some(det) = detected_stb {
+            if let Ok(det_ip) = det.trim().parse::<Ipv4Addr>() {
+                let [da, db, dc, _] = det_ip.octets();
+                if da == a && db == b && dc == c {
+                    return (det_ip.to_string(), gateway);
+                }
+            }
+        }
+        let suggested_last = if d == 185 { 186 } else { 185 };
+        return (format!("{}.{}.{}.{}", a, b, c, suggested_last), gateway);
+    }
+    ("192.168.1.185".to_string(), "192.168.1.1".to_string())
+}
+
 pub struct AppState {
     pub inner: Mutex<InnerState>,
     pub cancel_flag: AtomicBool,
@@ -86,11 +113,16 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(host_ip: String, jhs_cert_ready: bool, jhs_cert_source: String, active_target: Option<String>) -> Self {
+        let (prescribed_stb_ip, prescribed_gateway) = prescribe_subnet_values(&host_ip, None);
         Self {
             inner: Mutex::new(InnerState {
                 status: "idle".to_string(),
                 family: "jhs".to_string(),
                 host_ip,
+                prescribed_stb_ip,
+                prescribed_gateway,
+                ipv6_leak_detected: false,
+                auto_switched_note: String::new(),
                 jhs_cert_ready,
                 jhs_cert_source,
                 active_target,
@@ -160,6 +192,8 @@ impl AppState {
             }
             st.status = "running".to_string();
             st.family = family.to_string();
+            st.ipv6_leak_detected = false;
+            st.auto_switched_note.clear();
             st.detected_stb_ip = None;
             st.dns_bound = false;
             st.ntp_bound = false;
@@ -264,7 +298,11 @@ impl AppState {
 
     pub fn set_host_ip(&self, ip: String) {
         if let Ok(mut st) = self.inner.lock() {
+            let det = st.detected_stb_ip.clone();
+            let (stb_ip, gw) = prescribe_subnet_values(&ip, det.as_deref());
             st.host_ip = ip;
+            st.prescribed_stb_ip = stb_ip;
+            st.prescribed_gateway = gw;
         }
     }
 
@@ -275,12 +313,40 @@ impl AppState {
             .unwrap_or_else(|_| "Unknown".to_string())
     }
 
+    pub fn note_detected_stb(&self, stb_ip: &str) {
+        if let Ok(mut st) = self.inner.lock() {
+            if st.detected_stb_ip.is_none() {
+                st.detected_stb_ip = Some(stb_ip.to_string());
+                let (presc_ip, gw) = prescribe_subnet_values(&st.host_ip, Some(stb_ip));
+                st.prescribed_stb_ip = presc_ip;
+                st.prescribed_gateway = gw;
+            }
+        }
+    }
+
+    pub fn set_ipv6_leak(&self) {
+        if let Ok(mut st) = self.inner.lock() {
+            st.ipv6_leak_detected = true;
+        }
+    }
+
+    pub fn set_auto_switched(&self, new_family: &str, note: String) {
+        if let Ok(mut st) = self.inner.lock() {
+            st.family = new_family.to_string();
+            st.auto_switched_note = note;
+        }
+    }
+
     pub fn snapshot(&self) -> ProvisionSnapshot {
         let st = self.inner.lock().unwrap();
         ProvisionSnapshot {
             status: st.status.clone(),
             family: st.family.clone(),
             host_ip: st.host_ip.clone(),
+            prescribed_stb_ip: st.prescribed_stb_ip.clone(),
+            prescribed_gateway: st.prescribed_gateway.clone(),
+            ipv6_leak_detected: st.ipv6_leak_detected,
+            auto_switched_note: st.auto_switched_note.clone(),
             jhs_cert_ready: st.jhs_cert_ready,
             jhs_cert_source: st.jhs_cert_source.clone(),
             active_target: st.active_target.clone(),

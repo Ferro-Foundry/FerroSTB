@@ -15,6 +15,7 @@ pub async fn run_dns_server(
     let mut buf = [0u8; 512];
     let mut logged_domains: HashSet<String> = HashSet::new();
     let mut logged_ignored: HashSet<String> = HashSet::new();
+    let mut ipv6_warned = false;
 
     loop {
         let (len, peer) = match socket.recv_from(&mut buf).await {
@@ -34,14 +35,24 @@ pub async fn run_dns_server(
                     false
                 }
             });
-            if let Ok(mut st) = app.inner.lock() {
-                if st.detected_stb_ip.is_none() {
-                    st.detected_stb_ip = Some(peer.ip().to_string());
-                }
-            }
+            app.note_detected_stb(&peer.ip().to_string());
         }
 
-        let qname = parse_qname(&buf[12..len]).to_ascii_lowercase();
+        let (qname_raw, qtype) = parse_question(&buf[12..len]);
+        let qname = qname_raw.to_ascii_lowercase();
+
+        if (qtype == 28 || qname.contains("-v6.")) && !ipv6_warned {
+            ipv6_warned = true;
+            app.set_ipv6_leak();
+            app.log(
+                "DNS",
+                "warn",
+                format!(
+                    "IPv6 DNS query ('{}', type={}) detected from {} — disable IPv6 on router if ACS Inform stalls.",
+                    qname, qtype, peer.ip()
+                ),
+            );
+        }
 
         if !ntp_active && (qname.contains("ntp") || qname.contains("time.")) {
             continue;
@@ -59,7 +70,11 @@ pub async fn run_dns_server(
                     format!("Spoofed '{}' -> {} (STB {})", qname, host_ip, peer.ip()),
                 );
             }
-            if let Some(resp) = build_dns_response(&buf[..len], host_ip) {
+            if qtype == 1 {
+                if let Some(resp) = build_dns_response(&buf[..len], host_ip) {
+                    let _ = socket.send_to(&resp, peer).await;
+                }
+            } else if let Some(resp) = build_nodata_response(&buf[..len]) {
                 let _ = socket.send_to(&resp, peer).await;
             }
         } else {
@@ -94,17 +109,26 @@ fn should_spoof(qname: &str) -> bool {
         || qname.contains("android.com")
 }
 
-fn parse_qname(mut slice: &[u8]) -> String {
+fn parse_question(mut slice: &[u8]) -> (String, u16) {
     let mut parts = Vec::new();
     while !slice.is_empty() {
         let l = slice[0] as usize;
-        if l == 0 || slice.len() < 1 + l {
+        if l == 0 {
+            slice = &slice[1..];
+            break;
+        }
+        if slice.len() < 1 + l {
             break;
         }
         parts.push(String::from_utf8_lossy(&slice[1..1 + l]).to_string());
         slice = &slice[1 + l..];
     }
-    parts.join(".")
+    let qtype = if slice.len() >= 2 {
+        u16::from_be_bytes([slice[0], slice[1]])
+    } else {
+        1
+    };
+    (parts.join("."), qtype)
 }
 
 fn build_dns_response(query: &[u8], spoof_ip: Ipv4Addr) -> Option<Vec<u8>> {
@@ -123,6 +147,23 @@ fn build_dns_response(query: &[u8], spoof_ip: Ipv4Addr) -> Option<Vec<u8>> {
     resp.extend_from_slice(&query[12..pos]);
     resp.extend_from_slice(&[0xc0, 0x0c, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3c, 0x00, 0x04]);
     resp.extend_from_slice(&spoof_ip.octets());
+    Some(resp)
+}
+
+fn build_nodata_response(query: &[u8]) -> Option<Vec<u8>> {
+    let mut pos = 12;
+    while pos < query.len() && query[pos] != 0 {
+        pos += (query[pos] as usize) + 1;
+    }
+    pos += 5;
+    if pos > query.len() {
+        return None;
+    }
+
+    let mut resp = Vec::with_capacity(pos);
+    resp.extend_from_slice(&query[0..2]);
+    resp.extend_from_slice(&[0x81, 0x80, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    resp.extend_from_slice(&query[12..pos]);
     Some(resp)
 }
 

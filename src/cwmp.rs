@@ -1,3 +1,4 @@
+use crate::assets;
 use crate::logger::AppState;
 use anyhow::Result;
 use flate2::read::GzDecoder;
@@ -9,7 +10,7 @@ use std::io::Read;
 use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -57,6 +58,7 @@ struct EngineState {
     attempted_sets: HashSet<(String, String)>,
     any_set_succeeded: bool,
     rpc_counter: usize,
+    auto_swapped_cert: bool,
 }
 
 impl EngineState {
@@ -69,20 +71,14 @@ impl EngineState {
             attempted_sets: HashSet::new(),
             any_set_succeeded: false,
             rpc_counter: 0,
+            auto_swapped_cert: false,
         }
     }
 }
 
-pub async fn run_cwmp_servers(
-    family: StbFamily,
-    cert_pem: Vec<u8>,
-    cert_label: &str,
-    stb_ip_tx: watch::Sender<Option<IpAddr>>,
-    stb_done_tx: watch::Sender<Option<IpAddr>>,
-    app: Arc<AppState>,
-) -> Result<Vec<JoinHandle<()>>> {
-    let certs = X509::stack_from_pem(&cert_pem)?;
-    let pkey = PKey::private_key_from_pem(&cert_pem)?;
+fn build_ssl_acceptor(cert_pem: &[u8]) -> Result<SslAcceptor> {
+    let certs = X509::stack_from_pem(cert_pem)?;
+    let pkey = PKey::private_key_from_pem(cert_pem)?;
 
     let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls_server())?;
     builder.set_min_proto_version(None)?;
@@ -96,7 +92,19 @@ pub async fn run_cwmp_servers(
         }
     }
     builder.set_private_key(&pkey)?;
-    let acceptor = Arc::new(builder.build());
+    Ok(builder.build())
+}
+
+pub async fn run_cwmp_servers(
+    family: StbFamily,
+    cert_pem: Vec<u8>,
+    cert_label: &str,
+    stb_ip_tx: watch::Sender<Option<IpAddr>>,
+    stb_done_tx: watch::Sender<Option<IpAddr>>,
+    app: Arc<AppState>,
+) -> Result<Vec<JoinHandle<()>>> {
+    let initial_acceptor = build_ssl_acceptor(&cert_pem)?;
+    let shared_acceptor = Arc::new(RwLock::new(initial_acceptor));
 
     let engine = Arc::new(Mutex::new(EngineState::new(family)));
     let session_complete = Arc::new(AtomicBool::new(false));
@@ -108,7 +116,7 @@ pub async fn run_cwmp_servers(
             Ok(listener) => {
                 bound_any = true;
                 app.log("CWMP", "ok", format!("TLS server listening on :{} ({})", port, cert_label));
-                let acc = acceptor.clone();
+                let acc_lock = shared_acceptor.clone();
                 let ip_tx = stb_ip_tx.clone();
                 let done_tx = stb_done_tx.clone();
                 let eng = engine.clone();
@@ -118,12 +126,13 @@ pub async fn run_cwmp_servers(
                 let handle = tokio::spawn(async move {
                     loop {
                         if let Ok((tcp, peer)) = listener.accept().await {
-                            let acc = acc.clone();
+                            let acc_lock = acc_lock.clone();
                             let ip_tx = ip_tx.clone();
                             let done_tx = done_tx.clone();
                             let eng = eng.clone();
                             let done_flag = done_flag.clone();
                             let app_conn = app_c.clone();
+
                             tokio::spawn(async move {
                                 if !peer.ip().is_loopback() {
                                     let _ = ip_tx.send_if_modified(|curr| {
@@ -134,20 +143,18 @@ pub async fn run_cwmp_servers(
                                             false
                                         }
                                     });
-                                    if let Ok(mut st) = app_conn.inner.lock() {
-                                        if st.detected_stb_ip.is_none() {
-                                            st.detected_stb_ip = Some(peer.ip().to_string());
-                                        }
-                                    }
+                                    app_conn.note_detected_stb(&peer.ip().to_string());
                                 }
-                                if let Ok(ssl) = Ssl::new(acc.context()) {
+
+                                let ssl_res = {
+                                    let guard = acc_lock.read().unwrap();
+                                    Ssl::new(guard.context())
+                                };
+
+                                if let Ok(ssl) = ssl_res {
                                     if let Ok(mut tls_stream) = SslStream::new(ssl, tcp) {
                                         match Pin::new(&mut tls_stream).accept().await {
                                             Ok(()) => {
-                                                if let Ok(mut st) = app_conn.inner.lock() {
-                                                    st.cwmp_connected = true;
-                                                }
-                                                app_conn.set_step(3, "TR-069 CWMP Handshake Established");
                                                 handle_http_session(
                                                     tls_stream,
                                                     peer.ip(),
@@ -160,12 +167,14 @@ pub async fn run_cwmp_servers(
                                                 .await;
                                             }
                                             Err(e) => {
-                                                if port == 8443 || port == 9443 {
-                                                    let msg = format!("Port :{} rejected TLS from {} ({})", port, peer.ip(), e);
-                                                    if let Ok(mut st) = app_conn.inner.lock() {
-                                                        st.tls_rejection = Some(msg.clone());
-                                                    }
-                                                    app_conn.log("CWMP", "warn", msg);
+                                                let msg = format!("Port :{} rejected TLS from {} ({})", port, peer.ip(), e);
+                                                if let Ok(mut st) = app_conn.inner.lock() {
+                                                    st.tls_rejection = Some(msg.clone());
+                                                }
+                                                app_conn.log("CWMP", "warn", msg);
+
+                                                if matches!(port, 8443 | 9443 | 7443) {
+                                                    try_auto_swap_certificate(&acc_lock, &eng, &app_conn);
                                                 }
                                             }
                                         }
@@ -188,6 +197,58 @@ pub async fn run_cwmp_servers(
     }
 
     Ok(handles)
+}
+
+fn try_auto_swap_certificate(
+    acc_lock: &Arc<RwLock<SslAcceptor>>,
+    engine: &Arc<Mutex<EngineState>>,
+    app: &Arc<AppState>,
+) {
+    let target_swap = {
+        let Ok(mut st) = engine.lock() else { return };
+        if st.auto_swapped_cert || st.any_set_succeeded {
+            return;
+        }
+        st.auto_swapped_cert = true;
+        match st.family {
+            StbFamily::Jms => StbFamily::Jhs,
+            StbFamily::Jhs => StbFamily::Jms,
+        }
+    };
+
+    match target_swap {
+        StbFamily::Jhs => {
+            if let Some((pem, src)) = assets::load_jhs_forged_chain() {
+                if let Ok(new_acc) = build_ssl_acceptor(&pem) {
+                    if let Ok(mut w) = acc_lock.write() {
+                        *w = new_acc;
+                    }
+                    if let Ok(mut st) = engine.lock() {
+                        st.family = StbFamily::Jhs;
+                    }
+                    let note = format!(
+                        "Self-Recovery: STB rejected JMS TLS — hot-swapped to JHS eMudhra chain ({}). Reconnect will succeed automatically.",
+                        src
+                    );
+                    app.set_auto_switched("jhs", note.clone());
+                    app.log("RECOVER", "ok", note);
+                }
+            }
+        }
+        StbFamily::Jms => {
+            if let Ok(new_acc) = build_ssl_acceptor(assets::ACS_CHAIN_PEM) {
+                if let Ok(mut w) = acc_lock.write() {
+                    *w = new_acc;
+                }
+                if let Ok(mut st) = engine.lock() {
+                    st.family = StbFamily::Jms;
+                }
+                let note = "Self-Recovery: STB rejected JHS TLS — hot-swapped to JMS RILROOTCA chain (acs_chain.pem). Reconnect will succeed automatically.".to_string();
+                app.set_auto_switched("jms", note.clone());
+                app.log("RECOVER", "ok", note);
+            }
+        }
+    }
 }
 
 async fn handle_http_session(
@@ -290,6 +351,11 @@ async fn handle_http_session(
         }
 
         if req_line_trimmed.starts_with("GET ") {
+            app.log(
+                "CWMP",
+                "info",
+                format!(":{} {} HTTP GET: {}", port, peer_ip, req_line_trimmed),
+            );
             let resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
             let _ = write_half.write_all(resp.as_bytes()).await;
             let _ = write_half.flush().await;
@@ -297,6 +363,11 @@ async fn handle_http_session(
         }
 
         if body_str.contains(":Inform") || body_str.contains("<Inform") {
+            if let Ok(mut st) = app.inner.lock() {
+                st.cwmp_connected = true;
+            }
+            app.set_step(3, "TR-069 CWMP Inform Received");
+
             let cwmp_id = extract_cwmp_id(&body_str);
             let dialect = detect_dialect(&body_str);
 

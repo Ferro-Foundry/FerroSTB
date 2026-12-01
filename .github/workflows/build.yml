@@ -24,7 +24,7 @@ jobs:
       - name: Cache Rust dependencies and build artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          key: windows-msvc-slint
+          key: windows-msvc-slint-v2
 
       - name: Build Unified Windows Binary (ferrostb.exe)
         run: cargo build --release --target x86_64-pc-windows-msvc
@@ -77,7 +77,7 @@ jobs:
       - name: Cache Rust dependencies and build artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          key: linux-gnu-slint
+          key: linux-gnu-slint-v2
 
       - name: Build Unified Linux Binary (ferrostb)
         run: cargo build --release --target x86_64-unknown-linux-gnu
@@ -119,15 +119,15 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.0
-          name: "FerroSTB v1.0.0 — Native Slint Cosmic-Violet Suite (Provisioner + Toolbox + ADB Shell)"
+          name: "FerroSTB v1.0.0 — Native Slint Suite (Provisioner + Obtainium/Aurora APK Store + ADB Toolbox)"
           body: |
             ### FerroSTB v1.0.0 — Single Native Executable (Zero WebView2 / Zero Browser)
-            * **Native Slint UI + SVG Branding:** Lightweight native Cosmic-Violet interface with prominent Connect-to-STB banner across all Toolbox tabs.
-            * **VPN-Safe IPv4 Detection:** Filters out Cloudflare WARP, Tailscale, WireGuard, OpenVPN, WSL, and Hyper-V virtual interfaces automatically, with an interactive LAN adapter selector.
-            * **Bundled `forged_chain.pem`:** JHSB200/JHSC200/JHSD200 and JMS support built directly into one executable.
+            * **Studio-Polished Native Slint UI:** Neutral obsidian surfaces, concentric geometry, vector icons, and prominent Connect-to-STB banner across all Toolbox views.
+            * **Built-In Obtainium & Aurora / F-Droid APK Store:** Search and 1-click sideload Android TV apps (SmartTube, Obtainium, Aurora Store, Projectivy, Kodi, Nova, LocalSend, NewPipe, F-Droid, or any GitHub repo URL) with automatic ARM architecture matching.
+            * **Self-Recovering Engine & Subnet Prescriber:** Prescribes exact Static IP/Gateway/DNS values for your subnet, auto-swaps JHS/JMS TLS certificates on mismatch, auto-recovers UDP `:123` NTP and stale ADB connections, and detects IPv6 DNS leaks.
             * **`FerroSTB-Windows-v1.0.0.zip`**: Single `ferrostb.exe` for Windows 10/11 (Run as Administrator).
             * **`FerroSTB-Linux-v1.0.0.zip` / `.tar.gz`**: Single `ferrostb` for Linux x86_64 (`sudo ./ferrostb`).
-            * **`SHA256SUMS.txt`**: SHA-256 checksums for verifying all release archives before running with Administrator/sudo privileges.
+            * **`SHA256SUMS.txt`**: SHA-256 checksums for verifying all release archives.
           draft: false
           prerelease: false
           files: |

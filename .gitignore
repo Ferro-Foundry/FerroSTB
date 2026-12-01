@@ -13,3 +13,4 @@ generate_docs.py
 !assets/ferrostb.svg
 !assets/*.png
 update_repo.py
+upgrade_ferrostb.py
