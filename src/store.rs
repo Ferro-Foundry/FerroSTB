@@ -3,6 +3,7 @@ use crate::assets;
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::fs;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -15,8 +16,10 @@ pub struct StoreEntry {
     pub summary: String,
     pub icon_url: String,
     pub initials: String,
-    /// Either a direct "https://...apk" URL, "gh:owner/repo", "fdroid:pkg", or "aurora:official"
+    /// Primary download target ("https://...apk", "gh:owner/repo", "fdroid:pkg", or "aurora:official")
     pub download_url: String,
+    /// Ordered backup mirrors tried automatically if primary URL is blocked/unreachable
+    pub fallback_urls: Vec<String>,
 }
 
 // --- Aptoide v7 Public Play Catalog API (commercial & TV APKs + icons) ---
@@ -125,8 +128,10 @@ struct FdroidPkgVersion {
 
 fn build_http_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .user_agent("FerroSTB/1.0.0 (AndroidTV; Aurora-Obtainium-Bridge)")
-        .timeout(Duration::from_secs(20))
+        .user_agent("Mozilla/5.0 (Linux; Android 11; JioSTB) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+        .local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(45))
         .build()
         .map_err(|e| format!("HTTP client init failed: {}", e))
 }
@@ -157,6 +162,7 @@ pub fn curated_tv_essentials() -> Vec<StoreEntry> {
             icon_url: "https://raw.githubusercontent.com/yuliskov/SmartTube/master/smarttubetv/src/main/res/mipmap-xxxhdpi/app_icon.png".to_string(),
             initials: "ST".to_string(),
             download_url: "gh:yuliskov/SmartTube".to_string(),
+            fallback_urls: vec![],
         },
         StoreEntry {
             name: "Aurora Store (Play Store Client)".to_string(),
@@ -167,6 +173,7 @@ pub fn curated_tv_essentials() -> Vec<StoreEntry> {
             icon_url: "https://f-droid.org/repo/com.aurora.store/en-US/icon.png".to_string(),
             initials: "AU".to_string(),
             download_url: "aurora:official".to_string(),
+            fallback_urls: vec!["fdroid:com.aurora.store".to_string()],
         },
         StoreEntry {
             name: "Obtainium (FOSS App Updater)".to_string(),
@@ -177,6 +184,7 @@ pub fn curated_tv_essentials() -> Vec<StoreEntry> {
             icon_url: "https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/icon_small.png".to_string(),
             initials: "OB".to_string(),
             download_url: "gh:ImranR98/Obtainium".to_string(),
+            fallback_urls: vec![],
         },
         StoreEntry {
             name: "Projectivy Launcher (Clean TV Home)".to_string(),
@@ -187,6 +195,7 @@ pub fn curated_tv_essentials() -> Vec<StoreEntry> {
             icon_url: "https://github.com/spocky.png?size=96".to_string(),
             initials: "PL".to_string(),
             download_url: "gh:spocky/miproja1".to_string(),
+            fallback_urls: vec![],
         },
         StoreEntry {
             name: "Nova Video Player".to_string(),
@@ -197,6 +206,7 @@ pub fn curated_tv_essentials() -> Vec<StoreEntry> {
             icon_url: "https://f-droid.org/repo/org.courville.nova/en-US/icon.png".to_string(),
             initials: "NV".to_string(),
             download_url: "gh:nova-video-player/aos-AVP".to_string(),
+            fallback_urls: vec!["fdroid:org.courville.nova".to_string()],
         },
         StoreEntry {
             name: "LocalSend (LAN File & APK Transfer)".to_string(),
@@ -207,6 +217,7 @@ pub fn curated_tv_essentials() -> Vec<StoreEntry> {
             icon_url: "https://f-droid.org/repo/org.localsend.localsend_app/en-US/icon.png".to_string(),
             initials: "LS".to_string(),
             download_url: "gh:localsend/localsend".to_string(),
+            fallback_urls: vec!["fdroid:org.localsend.localsend_app".to_string()],
         },
         StoreEntry {
             name: "NewPipe (Lightweight YouTube)".to_string(),
@@ -217,6 +228,7 @@ pub fn curated_tv_essentials() -> Vec<StoreEntry> {
             icon_url: "https://f-droid.org/repo/org.schabi.newpipe/en-US/icon.png".to_string(),
             initials: "NP".to_string(),
             download_url: "gh:TeamNewPipe/NewPipe".to_string(),
+            fallback_urls: vec!["fdroid:org.schabi.newpipe".to_string()],
         },
         StoreEntry {
             name: "Kodi Media Center".to_string(),
@@ -227,6 +239,7 @@ pub fn curated_tv_essentials() -> Vec<StoreEntry> {
             icon_url: "https://f-droid.org/repo/org.xbmc.kodi/en-US/icon.png".to_string(),
             initials: "KO".to_string(),
             download_url: "gh:xbmc/xbmc".to_string(),
+            fallback_urls: vec![],
         },
         StoreEntry {
             name: "F-Droid Official Client".to_string(),
@@ -237,6 +250,7 @@ pub fn curated_tv_essentials() -> Vec<StoreEntry> {
             icon_url: "https://f-droid.org/repo/org.fdroid.fdroid/en-US/icon.png".to_string(),
             initials: "FD".to_string(),
             download_url: "https://f-droid.org/F-Droid.apk".to_string(),
+            fallback_urls: vec![],
         },
     ]
 }
@@ -272,7 +286,6 @@ pub async fn search_catalog(query: &str) -> Result<Vec<StoreEntry>, String> {
     let mut seen_pkgs: HashSet<String> = HashSet::new();
     let q_low = q.to_ascii_lowercase();
 
-    // Direct Obtainium-style GitHub repo URL or owner/repo input
     if let Some(slug) = extract_github_slug(q) {
         let owner = slug.split('/').next().unwrap_or("");
         let repo_name = slug.split('/').nth(1).unwrap_or(&slug).to_string();
@@ -285,10 +298,10 @@ pub async fn search_catalog(query: &str) -> Result<Vec<StoreEntry>, String> {
             summary: format!("Fetch latest APK asset directly from https://github.com/{}", slug),
             icon_url: format!("https://github.com/{}.png?size=96", owner),
             download_url: format!("gh:{}", slug),
+            fallback_urls: vec![],
         }]);
     }
 
-    // Match curated essentials first if directly queried
     for item in curated_tv_essentials() {
         if item.name.to_ascii_lowercase().contains(&q_low)
             || item.pkg_id.to_ascii_lowercase().contains(&q_low)
@@ -298,10 +311,6 @@ pub async fn search_catalog(query: &str) -> Result<Vec<StoreEntry>, String> {
         }
     }
 
-    // Search all 3 catalogs concurrently:
-    // 1. Aurora / Play Catalog (commercial + TV apps like Netflix, Prime Video, JioCinema, Hotstar, Spotify, VLC)
-    // 2. Obtainium / GitHub Releases
-    // 3. F-Droid FOSS catalog
     let (play_res, gh_res, fd_res) = tokio::join!(
         search_aurora_play_catalog(&client, q),
         search_obtainium_github(&client, q),
@@ -374,11 +383,29 @@ async fn search_aurora_play_catalog(client: &reqwest::Client, query: &str) -> Re
 
     for app in list {
         let Some(file) = app.file else { continue };
-        let apk_url = file
-            .path
-            .filter(|u| u.starts_with("http"))
-            .or_else(|| file.path_alt.filter(|u| u.starts_with("http")));
-        let Some(direct_apk) = apk_url else { continue };
+        let primary_opt = file.path.filter(|u| u.starts_with("http"));
+        let alt_opt = file.path_alt.filter(|u| u.starts_with("http"));
+
+        let mut mirrors: Vec<String> = Vec::new();
+        if let Some(ref p) = primary_opt {
+            mirrors.push(p.clone());
+            if p.contains("pool.apk.aptoide.com") {
+                mirrors.push(p.replace("pool.apk.aptoide.com", "pool.apk.aptoide.net"));
+                mirrors.push(
+                    p.replace("https://pool.apk.aptoide.com", "http://pool.apk.aptoide.net"),
+                );
+            }
+        }
+        if let Some(ref alt) = alt_opt {
+            if !mirrors.contains(alt) {
+                mirrors.push(alt.clone());
+            }
+        }
+        // Add APKPure direct universal APK mirrors as resilient fallbacks if ISP blocks Aptoide pool
+        mirrors.push(format!("https://d.apkpure.com/b/APK/{}?version=latest", app.package));
+        mirrors.push(format!("https://d.apkpure.net/b/APK/{}?version=latest", app.package));
+
+        let primary = mirrors.remove(0);
 
         let ver = file.vername.unwrap_or_else(|| "Latest".to_string());
         let size_mb = file
@@ -415,7 +442,8 @@ async fn search_aurora_play_catalog(client: &reqwest::Client, query: &str) -> Re
             source: "Aurora / Play".to_string(),
             summary,
             icon_url: app.icon.unwrap_or_default(),
-            download_url: direct_apk,
+            download_url: primary,
+            fallback_urls: mirrors,
         });
     }
 
@@ -445,10 +473,7 @@ async fn search_obtainium_github(client: &reqwest::Client, query: &str) -> Resul
         let desc = repo
             .description
             .unwrap_or_else(|| "GitHub Android release tracked via Obtainium".to_string());
-        let avatar = repo
-            .owner
-            .and_then(|o| o.avatar_url)
-            .unwrap_or_default();
+        let avatar = repo.owner.and_then(|o| o.avatar_url).unwrap_or_default();
         out.push(StoreEntry {
             initials: make_initials(&repo.name),
             name: format!("{} ({}★)", repo.name, stars),
@@ -458,6 +483,7 @@ async fn search_obtainium_github(client: &reqwest::Client, query: &str) -> Resul
             summary: desc,
             icon_url: avatar,
             download_url: format!("gh:{}", repo.full_name),
+            fallback_urls: vec![],
         });
     }
     Ok(out)
@@ -499,6 +525,7 @@ async fn search_fdroid_catalog(client: &reqwest::Client, query: &str) -> Result<
             summary: app.summary.unwrap_or_else(|| "Open-source Android APK package".to_string()),
             icon_url: format!("https://f-droid.org/repo/{}/en-US/icon.png", pkg_id),
             download_url: format!("fdroid:{}", pkg_id),
+            fallback_urls: vec![],
         });
     }
 
@@ -513,6 +540,7 @@ pub async fn fetch_icon_rgba(icon_url: &str) -> Option<(Vec<u8>, u32, u32)> {
     }
     let client = reqwest::Client::builder()
         .user_agent("FerroSTB/1.0.0")
+        .local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
         .timeout(Duration::from_secs(8))
         .build()
         .ok()?;
@@ -520,7 +548,6 @@ pub async fn fetch_icon_rgba(icon_url: &str) -> Option<(Vec<u8>, u32, u32)> {
     let mut bytes = match client.get(url).send().await {
         Ok(r) if r.status().is_success() => r.bytes().await.ok()?,
         _ => {
-            // Fallback for F-Droid locale path (/en-US/icon.png -> /en/icon.png)
             if url.contains("/en-US/icon.png") {
                 let alt = url.replace("/en-US/icon.png", "/en/icon.png");
                 let r = client.get(&alt).send().await.ok()?;
@@ -622,6 +649,115 @@ async fn resolve_fdroid_apk_url(client: &reqwest::Client, pkg_id: &str) -> Resul
     Ok((apk_url, filename))
 }
 
+async fn resolve_target_spec(
+    client: &reqwest::Client,
+    spec: &str,
+    pkg_id: &str,
+    stb_abi: &str,
+) -> Result<(String, String), String> {
+    if let Some(slug) = spec.strip_prefix("gh:") {
+        resolve_github_apk_url(client, slug, stb_abi).await
+    } else if let Some(fd_pkg) = spec.strip_prefix("fdroid:") {
+        resolve_fdroid_apk_url(client, fd_pkg).await
+    } else if spec == "aurora:official" {
+        Ok((
+            "https://www.auroraoss.com/files/AuroraStore/Release/AuroraStore-4.8.5.apk".to_string(),
+            "AuroraStore-4.8.5.apk".to_string(),
+        ))
+    } else {
+        let fname = spec
+            .split('?')
+            .next()
+            .unwrap_or(spec)
+            .split('/')
+            .last()
+            .filter(|s| s.ends_with(".apk"))
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| format!("{}.apk", pkg_id));
+        Ok((spec.to_string(), fname))
+    }
+}
+
+async fn stream_and_verify_apk<F>(
+    client: &reqwest::Client,
+    direct_url: &str,
+    app_name: &str,
+    mirror_label: &str,
+    on_progress: &mut F,
+) -> Result<Vec<u8>, String>
+where
+    F: FnMut(f32, String),
+{
+    let mut resp = client
+        .get(direct_url)
+        .send()
+        .await
+        .map_err(|e| format!("Connection error on {}: {}", mirror_label, e))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {} on {}", resp.status(), mirror_label));
+    }
+
+    let total_bytes = resp.content_length().unwrap_or(0);
+    let mut downloaded: Vec<u8> = Vec::with_capacity(total_bytes.min(160 * 1024 * 1024) as usize);
+    let mut last_reported: usize = 0;
+
+    on_progress(0.10, format!("Downloading {} ({})...", app_name, mirror_label));
+
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Stream interrupted on {}: {}", mirror_label, e))?
+    {
+        downloaded.extend_from_slice(&chunk);
+
+        // Verify ZIP/APK magic header as soon as first bytes arrive (catches ISP HTML block pages immediately)
+        if downloaded.len() >= 4 && !downloaded.starts_with(b"PK\x03\x04") {
+            return Err(format!(
+                "Mirror {} returned non-APK content (likely blocked by ISP)",
+                mirror_label
+            ));
+        }
+
+        if downloaded.len() - last_reported >= 65_536
+            || (total_bytes > 0 && downloaded.len() as u64 >= total_bytes)
+        {
+            last_reported = downloaded.len();
+            let dl_mb = downloaded.len() as f64 / (1024.0 * 1024.0);
+            if total_bytes > 0 {
+                let ratio = (downloaded.len() as f32 / total_bytes as f32).clamp(0.0, 1.0);
+                let tot_mb = total_bytes as f64 / (1024.0 * 1024.0);
+                let pct = (ratio * 100.0).round() as u32;
+                on_progress(
+                    0.10 + ratio * 0.72,
+                    format!(
+                        "Downloading {} — {:.1} / {:.1} MB ({}%) [{}]",
+                        app_name, dl_mb, tot_mb, pct, mirror_label
+                    ),
+                );
+            } else {
+                on_progress(
+                    0.45,
+                    format!("Downloading {} — {:.1} MB [{}]", app_name, dl_mb, mirror_label),
+                );
+            }
+        }
+    }
+
+    if downloaded.len() < 4096 || !downloaded.starts_with(b"PK\x03\x04") {
+        return Err(format!("Invalid or truncated APK from {}", mirror_label));
+    }
+
+    if !downloaded.windows(19).any(|w| w == b"AndroidManifest.xml") {
+        return Err(format!(
+            "Mirror {} served a split XAPK bundle instead of a standalone APK",
+            mirror_label
+        ));
+    }
+
+    Ok(downloaded)
+}
+
 pub async fn download_store_apk<F>(
     entry: &StoreEntry,
     stb_abi: &str,
@@ -635,86 +771,60 @@ where
     let dl_dir = runtime.join("store_downloads");
     fs::create_dir_all(&dl_dir).map_err(|e| e.to_string())?;
 
-    on_progress(0.06, format!("Resolving download link for {}...", entry.name));
+    let mut candidate_specs = Vec::with_capacity(1 + entry.fallback_urls.len());
+    candidate_specs.push(entry.download_url.clone());
+    candidate_specs.extend(entry.fallback_urls.iter().cloned());
 
-    let (direct_url, filename) = if let Some(slug) = entry.download_url.strip_prefix("gh:") {
-        resolve_github_apk_url(&client, slug, stb_abi).await?
-    } else if let Some(pkg_id) = entry.download_url.strip_prefix("fdroid:") {
-        resolve_fdroid_apk_url(&client, pkg_id).await?
-    } else if entry.download_url == "aurora:official" {
-        match client
-            .get("https://www.auroraoss.com/files/AuroraStore/Release/AuroraStore-4.8.5.apk")
-            .send()
-            .await
-        {
-            Ok(r) if r.status().is_success() => (
-                "https://www.auroraoss.com/files/AuroraStore/Release/AuroraStore-4.8.5.apk".to_string(),
-                "AuroraStore-4.8.5.apk".to_string(),
-            ),
-            _ => resolve_fdroid_apk_url(&client, "com.aurora.store").await?,
-        }
-    } else {
-        let fname = entry
-            .download_url
-            .split('/')
-            .last()
-            .filter(|s| s.ends_with(".apk"))
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| format!("{}.apk", entry.pkg_id));
-        (entry.download_url.clone(), fname)
-    };
+    let total_mirrors = candidate_specs.len();
+    let mut last_err = String::from("No download mirrors available");
 
-    let safe_name: String = filename
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' })
-        .collect();
-    let dest = dl_dir.join(safe_name);
+    for (idx, spec) in candidate_specs.iter().enumerate() {
+        let mirror_label = format!("Mirror {}/{}", idx + 1, total_mirrors);
+        on_progress(
+            0.05,
+            format!("Resolving {} ({})...", entry.name, mirror_label),
+        );
 
-    let mut resp = client
-        .get(&direct_url)
-        .send()
-        .await
-        .map_err(|e| format!("Download failed: {}", e))?;
+        let (direct_url, filename) = match resolve_target_spec(&client, spec, &entry.pkg_id, stb_abi).await {
+            Ok(pair) => pair,
+            Err(e) => {
+                last_err = e;
+                continue;
+            }
+        };
 
-    if !resp.status().is_success() {
-        return Err(format!("APK server returned HTTP {} for {}", resp.status(), direct_url));
-    }
-
-    let total_bytes = resp.content_length().unwrap_or(0);
-    let mut downloaded: Vec<u8> = Vec::with_capacity(total_bytes.min(128 * 1024 * 1024) as usize);
-    let mut last_reported: usize = 0;
-
-    on_progress(0.10, format!("Downloading {}...", entry.name));
-
-    while let Some(chunk) = resp
-        .chunk()
-        .await
-        .map_err(|e| format!("Failed reading APK stream: {}", e))?
-    {
-        downloaded.extend_from_slice(&chunk);
-        if downloaded.len() - last_reported >= 65_536 || (total_bytes > 0 && downloaded.len() as u64 >= total_bytes) {
-            last_reported = downloaded.len();
-            let dl_mb = downloaded.len() as f64 / (1024.0 * 1024.0);
-            if total_bytes > 0 {
-                let ratio = (downloaded.len() as f32 / total_bytes as f32).clamp(0.0, 1.0);
-                let tot_mb = total_bytes as f64 / (1024.0 * 1024.0);
-                let pct = (ratio * 100.0).round() as u32;
-                on_progress(
-                    0.10 + ratio * 0.72,
-                    format!("Downloading {} — {:.1} / {:.1} MB ({}%)", entry.name, dl_mb, tot_mb, pct),
-                );
-            } else {
-                on_progress(0.45, format!("Downloading {} — {:.1} MB", entry.name, dl_mb));
+        match stream_and_verify_apk(&client, &direct_url, &entry.name, &mirror_label, &mut on_progress).await {
+            Ok(bytes) => {
+                let safe_name: String = filename
+                    .chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect();
+                let dest = dl_dir.join(safe_name);
+                fs::write(&dest, &bytes).map_err(|e| format!("Failed writing APK to disk: {}", e))?;
+                return Ok(dest);
+            }
+            Err(e) => {
+                last_err = e;
+                if idx + 1 < total_mirrors {
+                    on_progress(
+                        0.06,
+                        format!("{} unavailable — failing over to Mirror {}/{}...", mirror_label, idx + 2, total_mirrors),
+                    );
+                }
             }
         }
     }
 
-    if downloaded.len() < 4096 {
-        return Err("Downloaded file was too small to be a valid APK".to_string());
-    }
-
-    fs::write(&dest, &downloaded).map_err(|e| format!("Failed writing APK to disk: {}", e))?;
-    Ok(dest)
+    Err(format!(
+        "All {} download mirrors failed for {} (last error: {})",
+        total_mirrors, entry.name, last_err
+    ))
 }
 
 pub async fn download_and_sideload<F>(
