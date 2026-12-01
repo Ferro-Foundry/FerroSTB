@@ -970,6 +970,25 @@ fn main() -> Result<()> {
         let rt_c = rt.clone();
         let st = state.clone();
         let weak = ui.as_weak();
+        ui.on_sync_clock(move || {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            show_toast(&weak, "Syncing STB clock & configuring Google NTP...");
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let msg = assets::extract_adb_only()
+                    .map(|dir| adb::sync_clock_and_fix_ntp(&assets::adb_bin_path(&dir), &target))
+                    .unwrap_or_else(|e| e.to_string());
+                show_toast(&weak_c, msg);
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
         ui.on_set_private_dns(move |host| {
             let Some(target) = st.active_target() else {
                 show_toast(&weak, "Connect to your Jio STB first");

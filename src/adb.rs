@@ -873,3 +873,32 @@ pub async fn provision_stb(stb_ip: IpAddr, app: Arc<AppState>) -> Result<String>
     app.set_success(target.clone(), summary);
     Ok(target)
 }
+
+pub fn sync_clock_and_fix_ntp(adb_bin: &Path, target: &str) -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let epoch_ms = now.as_millis().to_string();
+
+    // 1. Re-enable automatic network time & timezone and point NTP to Google Public NTP
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "auto_time", "1"]);
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "auto_time_zone", "1"]);
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "ntp_server", "time.google.com"]);
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "ntp_timeout", "15000"]);
+
+    // 2. Push current PC timestamp immediately so HTTPS/TLS works without rebooting
+    let _ = adb_shell(adb_bin, target, &["cmd", "alarm", "set-time", &epoch_ms]);
+
+    // 3. Check if Private DNS (DoT) is active — DoT blocks DNS resolution on cold boot before NTP syncs
+    let dns_mode = adb_shell(adb_bin, target, &["settings", "get", "global", "private_dns_mode"])
+        .trim()
+        .to_string();
+
+    if dns_mode == "hostname" {
+        "Clock synced & NTP set to time.google.com (Note: Private DNS is ON — turn it Off if cold-boot NTP fails)".to_string()
+    } else {
+        "Clock synced to PC time & auto-NTP fixed (time.google.com)".to_string()
+    }
+}

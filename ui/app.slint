@@ -366,6 +366,7 @@ export component MainWindow inherits Window {
     callback block-redownloads(string);
     callback boost-perf(string);
     callback set-private-dns(string);
+    callback sync-clock();
     callback remote-action(string, string);
     callback capture-screenshot();
     callback reboot-stb(string);
@@ -1826,7 +1827,7 @@ export component MainWindow inherits Window {
                                     padding: 14px;
                                     spacing: 10px;
                                     Text { text: "System-Wide Private DNS (DoT)"; color: #f3f4f6; font-size: 13.5px; font-weight: 600; }
-                                    Text { text: "Block ads and trackers across every TV app using DNS-over-TLS."; color: #9ca3af; font-size: 12px; wrap: word-wrap; }
+                                    Text { text: "Block ads via DNS-over-TLS (Note: Jio STBs have no RTC battery—turn Off if cold-boot clock sync fails)."; color: #9ca3af; font-size: 12px; wrap: word-wrap; }
                                     HorizontalLayout {
                                         spacing: 8px;
                                         ActionButton { label: "AdGuard"; variant: "success"; clicked => { root.set-private-dns("dns.adguard-dns.com"); } }
@@ -1913,6 +1914,11 @@ export component MainWindow inherits Window {
                                         spacing: 8px;
                                         ActionButton { horizontal-stretch: 1; label: "Recovery Mode"; clicked => { root.reboot-stb("recovery"); } }
                                         ActionButton { horizontal-stretch: 1; label: "Bootloader"; variant: "danger"; clicked => { root.reboot-stb("bootloader"); } }
+                                    }
+                                    ActionButton {
+                                        label: "Sync Clock & Fix Auto-NTP";
+                                        variant: "primary";
+                                        clicked => { root.sync-clock(); }
                                     }
                                 }
                             }
