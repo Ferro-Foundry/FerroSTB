@@ -1,4 +1,4 @@
-name: Build & Release FerroSTB v1.0.0 (Native Slint Suite)
+﻿name: Build & Release FerroSTB v1.0.0 (Native Slint Suite)
 
 on:
   push:
@@ -100,7 +100,8 @@ jobs:
             dist/FerroSTB-Linux-v1.0.0.tar.gz
 
   build-macos:
-    runs-on: macos-latest
+    runs-on: macos-14
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -167,15 +168,15 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.0
-          name: "FerroSTB v1.0.0 — Native Slint Suite (Windows, Linux & macOS)"
+          name: "FerroSTB v1.0.0 â€” Native Slint Suite (Windows, Linux & macOS)"
           body: |
-            ### FerroSTB v1.0.0 — Single Native Executable (Zero WebView2 / Zero Browser)
+            ### FerroSTB v1.0.0 â€” Single Native Executable (Zero WebView2 / Zero Browser)
             * **Studio-Polished Native Slint UI:** Neutral obsidian surfaces, concentric geometry, vector icons, and prominent Connect-to-STB banner across all Toolbox views.
             * **Built-In Aurora / Play, Obtainium & F-Droid APK Store:** Search and 1-click sideload Android TV apps with real app icons and automatic ARM architecture matching.
             * **Self-Recovering Engine & Subnet Prescriber:** Prescribes exact Static IP/Gateway/DNS values for your subnet, auto-swaps JHS/JMS TLS certificates on mismatch, auto-recovers UDP `:123` NTP and stale ADB connections, and detects IPv6 DNS leaks.
             * **`FerroSTB-Windows-v1.0.0.zip`**: Single `ferrostb.exe` for Windows 10/11 (Run as Administrator).
             * **`FerroSTB-Linux-v1.0.0.zip` / `.tar.gz`**: Single `ferrostb` for Linux x86_64 (`sudo ./ferrostb`).
-            * **`FerroSTB-macOS-v1.0.0.zip` / `.tar.gz`**: Universal binary for macOS (Apple Silicon & Intel — run `xattr -d com.apple.quarantine ./ferrostb` once, then `sudo ./ferrostb`).
+            * **`FerroSTB-macOS-v1.0.0.zip` / `.tar.gz`**: Universal binary for macOS (Apple Silicon & Intel â€” run `xattr -d com.apple.quarantine ./ferrostb` once, then `sudo ./ferrostb`).
             * **`SHA256SUMS.txt`**: SHA-256 checksums for verifying all release archives.
           draft: false
           prerelease: false
