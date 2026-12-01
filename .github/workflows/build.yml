@@ -3,6 +3,10 @@
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'README.md'
+      - 'assets/*.png'
+      - '.gitignore'
     tags: [ 'v*' ]
   workflow_dispatch:
 
@@ -187,3 +191,4 @@ jobs:
             release_assets/FerroSTB-macOS-v1.0.0.zip
             release_assets/FerroSTB-macOS-v1.0.0.tar.gz
             release_assets/SHA256SUMS.txt
+
