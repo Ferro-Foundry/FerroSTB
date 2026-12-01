@@ -94,6 +94,7 @@ Pre-compiled single-binary releases are published automatically to the **[Releas
 | :--- | :--- | :--- |
 | **`FerroSTB-Windows-v1.0.0.zip`** | Windows 10 / 11 (`x86_64-pc-windows-msvc`) | `ferrostb.exe` |
 | **`FerroSTB-Linux-v1.0.0.zip`** / **`.tar.gz`** | Linux (`x86_64-unknown-linux-gnu`) | `ferrostb` |
+| **`FerroSTB-macOS-v1.0.0.zip`** / **`.tar.gz`** | macOS Universal (`arm64` Apple Silicon + `x86_64` Intel) | `ferrostb` |
 | **`SHA256SUMS.txt`** | Windows & Linux | SHA-256 checksums for all release archives |
 
 ---

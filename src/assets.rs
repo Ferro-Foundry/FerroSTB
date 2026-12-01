@@ -10,8 +10,11 @@ pub const ADB_WIN_API: &[u8] = include_bytes!("../vendor/AdbWinApi.dll");
 #[cfg(target_os = "windows")]
 pub const ADB_WIN_USB_API: &[u8] = include_bytes!("../vendor/AdbWinUsbApi.dll");
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
 pub const ADB_LINUX: &[u8] = include_bytes!("../vendor/adb_linux");
+
+#[cfg(target_os = "macos")]
+pub const ADB_MACOS: &[u8] = include_bytes!("../vendor/adb_macos");
 
 pub const TVOS_LAUNCHER_APK: &[u8] = include_bytes!("../vendor/tvOS-Launcher.apk");
 pub const SHEVERY_APK: &[u8] = include_bytes!("../vendor/shevery-release.apk");
@@ -87,12 +90,17 @@ pub fn extract_adb_only() -> Result<PathBuf> {
         }
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        if ADB_LINUX.len() > 1024 {
+        #[cfg(target_os = "linux")]
+        let adb_bytes = ADB_LINUX;
+        #[cfg(target_os = "macos")]
+        let adb_bytes = ADB_MACOS;
+
+        if adb_bytes.len() > 1024 {
             let path = work_dir.join("adb");
             if !path.exists() {
-                let _ = fs::write(&path, ADB_LINUX);
+                let _ = fs::write(&path, adb_bytes);
             }
             #[cfg(unix)]
             {

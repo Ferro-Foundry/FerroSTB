@@ -99,8 +99,56 @@ jobs:
             dist/FerroSTB-Linux-v1.0.0.zip
             dist/FerroSTB-Linux-v1.0.0.tar.gz
 
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch Official Google Android Platform-Tools (macOS Universal ADB)
+        run: |
+          mkdir -p vendor
+          curl -sSL https://dl.google.com/android/repository/platform-tools-latest-darwin.zip -o pt.zip
+          unzip -q pt.zip platform-tools/adb
+          mv platform-tools/adb ./vendor/adb_macos
+          chmod +x ./vendor/adb_macos
+          rm -rf pt.zip platform-tools
+
+      - name: Install Rust macOS toolchains (Apple Silicon & Intel)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Rust dependencies and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-universal-slint-v1
+
+      - name: Build Universal macOS Binary (Apple Silicon + Intel)
+        run: |
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          mkdir -p dist/FerroSTB-macOS
+          lipo -create             target/aarch64-apple-darwin/release/ferrostb             target/x86_64-apple-darwin/release/ferrostb             -output dist/FerroSTB-macOS/ferrostb
+          chmod +x dist/FerroSTB-macOS/ferrostb
+          codesign --force --sign - dist/FerroSTB-macOS/ferrostb
+
+      - name: Package FerroSTB-macOS-v1.0.0 (.zip & .tar.gz)
+        run: |
+          cd dist
+          tar -czf FerroSTB-macOS-v1.0.0.tar.gz FerroSTB-macOS/
+          zip -r FerroSTB-macOS-v1.0.0.zip FerroSTB-macOS/
+
+      - name: Upload macOS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FerroSTB-macOS-v1.0.0
+          path: |
+            dist/FerroSTB-macOS-v1.0.0.zip
+            dist/FerroSTB-macOS-v1.0.0.tar.gz
+
   publish-release:
-    needs: [build-windows, build-linux]
+    needs: [build-windows, build-linux, build-macos]
     runs-on: ubuntu-latest
     steps:
       - name: Download Built Artifacts
@@ -112,21 +160,22 @@ jobs:
       - name: Generate SHA256SUMS.txt
         working-directory: release_assets
         run: |
-          sha256sum FerroSTB-Windows-v1.0.0.zip FerroSTB-Linux-v1.0.0.zip FerroSTB-Linux-v1.0.0.tar.gz > SHA256SUMS.txt
+          sha256sum             FerroSTB-Windows-v1.0.0.zip             FerroSTB-Linux-v1.0.0.zip             FerroSTB-Linux-v1.0.0.tar.gz             FerroSTB-macOS-v1.0.0.zip             FerroSTB-macOS-v1.0.0.tar.gz > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.0
-          name: "FerroSTB v1.0.0 — Native Slint Suite (Provisioner + Obtainium/Aurora APK Store + ADB Toolbox)"
+          name: "FerroSTB v1.0.0 — Native Slint Suite (Windows, Linux & macOS)"
           body: |
             ### FerroSTB v1.0.0 — Single Native Executable (Zero WebView2 / Zero Browser)
             * **Studio-Polished Native Slint UI:** Neutral obsidian surfaces, concentric geometry, vector icons, and prominent Connect-to-STB banner across all Toolbox views.
-            * **Built-In Obtainium & Aurora / F-Droid APK Store:** Search and 1-click sideload Android TV apps (SmartTube, Obtainium, Aurora Store, Projectivy, Kodi, Nova, LocalSend, NewPipe, F-Droid, or any GitHub repo URL) with automatic ARM architecture matching.
+            * **Built-In Aurora / Play, Obtainium & F-Droid APK Store:** Search and 1-click sideload Android TV apps with real app icons and automatic ARM architecture matching.
             * **Self-Recovering Engine & Subnet Prescriber:** Prescribes exact Static IP/Gateway/DNS values for your subnet, auto-swaps JHS/JMS TLS certificates on mismatch, auto-recovers UDP `:123` NTP and stale ADB connections, and detects IPv6 DNS leaks.
             * **`FerroSTB-Windows-v1.0.0.zip`**: Single `ferrostb.exe` for Windows 10/11 (Run as Administrator).
             * **`FerroSTB-Linux-v1.0.0.zip` / `.tar.gz`**: Single `ferrostb` for Linux x86_64 (`sudo ./ferrostb`).
+            * **`FerroSTB-macOS-v1.0.0.zip` / `.tar.gz`**: Universal binary for macOS (Apple Silicon & Intel — run `xattr -d com.apple.quarantine ./ferrostb` once, then `sudo ./ferrostb`).
             * **`SHA256SUMS.txt`**: SHA-256 checksums for verifying all release archives.
           draft: false
           prerelease: false
@@ -134,4 +183,6 @@ jobs:
             release_assets/FerroSTB-Windows-v1.0.0.zip
             release_assets/FerroSTB-Linux-v1.0.0.zip
             release_assets/FerroSTB-Linux-v1.0.0.tar.gz
+            release_assets/FerroSTB-macOS-v1.0.0.zip
+            release_assets/FerroSTB-macOS-v1.0.0.tar.gz
             release_assets/SHA256SUMS.txt

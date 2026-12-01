@@ -46,7 +46,7 @@ fn copy_to_clipboard(text: &str) {
     {
         use std::io::Write;
         use std::process::{Command, Stdio};
-        for (bin, args) in [("wl-copy", &[][..]), ("xclip", &["-selection", "clipboard"][..])] {
+        for (bin, args) in [("pbcopy", &[][..]), ("wl-copy", &[][..]), ("xclip", &["-selection", "clipboard"][..])] {
             if let Ok(mut child) = Command::new(bin).args(args).stdin(Stdio::piped()).spawn() {
                 if let Some(mut stdin) = child.stdin.take() {
                     let _ = stdin.write_all(text.as_bytes());

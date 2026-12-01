@@ -373,9 +373,13 @@ fn stop_host_time_daemon() {
     {
         let _ = Command::new("net").args(["stop", "w32time"]).output();
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
     {
         let _ = Command::new("systemctl").args(["stop", "systemd-timesyncd"]).output();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new("killall").args(["-9", "timed"]).output();
     }
 }
 
@@ -419,12 +423,17 @@ fn ensure_firewall_allow_rules(app: &Arc<AppState>) {
         app.log("FW", "ok", "Added temporary Windows Firewall allow rules for FerroSTB ports");
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
     {
         for port in ["53/udp", "123/udp", "80/tcp", "443/tcp", "7443/tcp", "8443/tcp", "9443/tcp"] {
             let _ = Command::new("ufw").args(["allow", port]).output();
         }
         app.log("FW", "ok", "Configured Linux firewall rules for FerroSTB ports");
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        app.log("FW", "ok", "macOS host detected — ready to bind local ports");
     }
 }
 
@@ -435,7 +444,7 @@ pub fn cleanup_firewall_and_services() {
             .args(["advfirewall", "firewall", "delete", "rule", &format!("name={}", FW_RULE_NAME)])
             .output();
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
     {
         let _ = Command::new("systemctl").args(["start", "systemd-resolved"]).output();
         let _ = Command::new("systemctl").args(["start", "systemd-timesyncd"]).output();
@@ -488,13 +497,34 @@ fn acquire_dns_socket(host_ip: Ipv4Addr, app: &Arc<AppState>) -> Option<UdpSocke
         let _ = Command::new("net").args(["start", "Appinfo"]).spawn();
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
     {
         for svc in ["systemd-resolved", "dnsmasq", "named"] {
             let _ = Command::new("systemctl").args(["stop", svc]).output();
         }
         for _attempt in 0..4 {
             let _ = Command::new("fuser").args(["-k", "53/udp"]).output();
+            for addr in [wildcard, lan_addr] {
+                if let Ok(std_sock) = try_bind_dns_std(addr) {
+                    if let Ok(tok_sock) = UdpSocket::from_std(std_sock) {
+                        app.log("DNS", "ok", format!("Auto-freed port 53! Listening on {}", addr));
+                        return Some(tok_sock);
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(60));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        for _attempt in 0..4 {
+            if let Ok(out) = Command::new("lsof").args(["-ti", "udp:53"]).output() {
+                let pids = String::from_utf8_lossy(&out.stdout);
+                for pid in pids.lines().map(str::trim).filter(|p| !p.is_empty()) {
+                    let _ = Command::new("kill").args(["-9", pid]).output();
+                }
+            }
             for addr in [wildcard, lan_addr] {
                 if let Ok(std_sock) = try_bind_dns_std(addr) {
                     if let Ok(tok_sock) = UdpSocket::from_std(std_sock) {
