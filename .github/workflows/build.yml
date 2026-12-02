@@ -1,4 +1,4 @@
-﻿name: Build & Release FerroSTB v1.0.0 (Native Slint Suite)
+name: Build & Release FerroSTB (Native Slint Suite)
 
 on:
   push:
@@ -155,40 +155,87 @@ jobs:
   publish-release:
     needs: [build-windows, build-linux, build-macos]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - name: Download Built Artifacts
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve Dynamic Release Tag (Git Tag or Cargo.toml)
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+          else
+            VER=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+            TAG="v${VER}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: ${TAG}"
+
+      - name: Download All Platform Build Artifacts
         uses: actions/download-artifact@v4
         with:
-          path: release_assets
+          path: dist
           merge-multiple: true
 
-      - name: Generate SHA256SUMS.txt
-        working-directory: release_assets
+      - name: Normalize Release Filenames & Generate SHA256SUMS.txt
+        shell: bash
         run: |
-          sha256sum             FerroSTB-Windows-v1.0.0.zip             FerroSTB-Linux-v1.0.0.zip             FerroSTB-Linux-v1.0.0.tar.gz             FerroSTB-macOS-v1.0.0.zip             FerroSTB-macOS-v1.0.0.tar.gz > SHA256SUMS.txt
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          cd dist
+          for f in *; do
+            [ -f "$f" ] || continue
+            [ "$f" = "SHA256SUMS.txt" ] && continue
+            new_name=$(echo "$f" | sed -E "s/-v[0-9]+\.[0-9]+\.[0-9]+/-${TAG}/g")
+            if [ "$f" != "$new_name" ]; then
+              mv -f "$f" "$new_name"
+            fi
+          done
+          rm -f SHA256SUMS.txt
+          sha256sum *.zip *.tar.gz 2>/dev/null | sort > SHA256SUMS.txt
+          ls -la
           cat SHA256SUMS.txt
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.0.0
-          name: "FerroSTB v1.0.0 â€” Native Slint Suite (Windows, Linux & macOS)"
-          body: |
-            ### FerroSTB v1.0.0 â€” Single Native Executable (Zero WebView2 / Zero Browser)
-            * **Studio-Polished Native Slint UI:** Neutral obsidian surfaces, concentric geometry, vector icons, and prominent Connect-to-STB banner across all Toolbox views.
-            * **Built-In Aurora / Play, Obtainium & F-Droid APK Store:** Search and 1-click sideload Android TV apps with real app icons and automatic ARM architecture matching.
-            * **Self-Recovering Engine & Subnet Prescriber:** Prescribes exact Static IP/Gateway/DNS values for your subnet, auto-swaps JHS/JMS TLS certificates on mismatch, auto-recovers UDP `:123` NTP and stale ADB connections, and detects IPv6 DNS leaks.
-            * **`FerroSTB-Windows-v1.0.0.zip`**: Single `ferrostb.exe` for Windows 10/11 (Run as Administrator).
-            * **`FerroSTB-Linux-v1.0.0.zip` / `.tar.gz`**: Single `ferrostb` for Linux x86_64 (`sudo ./ferrostb`).
-            * **`FerroSTB-macOS-v1.0.0.zip` / `.tar.gz`**: Universal binary for macOS (Apple Silicon & Intel â€” run `xattr -d com.apple.quarantine ./ferrostb` once, then `sudo ./ferrostb`).
-            * **`SHA256SUMS.txt`**: SHA-256 checksums for verifying all release archives.
-          draft: false
-          prerelease: false
-          files: |
-            release_assets/FerroSTB-Windows-v1.0.0.zip
-            release_assets/FerroSTB-Linux-v1.0.0.zip
-            release_assets/FerroSTB-Linux-v1.0.0.tar.gz
-            release_assets/FerroSTB-macOS-v1.0.0.zip
-            release_assets/FerroSTB-macOS-v1.0.0.tar.gz
-            release_assets/SHA256SUMS.txt
+      - name: Point Release Tag to Current Commit
+        if: github.ref_type != 'tag'
+        shell: bash
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f "$TAG" "${{ github.sha }}"
+          git push -f origin "refs/tags/$TAG"
 
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: FerroSTB ${{ steps.meta.outputs.tag }} - Native Slint Suite (Windows, Linux & macOS)
+          make_latest: true
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/SHA256SUMS.txt
+          body: |
+            ### FerroSTB ${{ steps.meta.outputs.tag }} - Single Native Executable (Zero WebView2 / Zero Browser)
+
+            - **Studio-Polished Native Slint UI:** Neutral obsidian surfaces, concentric geometry, vector icons, and persistent Connect-to-STB banner across all Toolbox views.
+            - **Built-In Aurora / Play, Obtainium & F-Droid APK Store:** Search and 1-click sideload Android TV apps with real app icons, multi-mirror ISP failover, live MB/% progress bar, and automatic ARM architecture matching.
+            - **Self-Recovering Engine & Subnet Prescriber:** Prescribes exact Static IP/Gateway/DNS values for your subnet, auto-fingerprints JHS/JMS/JMSD200Av2 models, auto-swaps TLS certificates on mismatch, and detects IPv6 DNS leaks.
+            - **Universal STB Fixes & Toolbox:** 1-click Wi-Fi captive portal & cold-boot NTP clock sync, 28-minute sleep popup & Home key repair, critical Jio BT remote hard-guard, `.xapk`/`.apks` split-bundle installer, click-to-tap virtual remote, and `.ferrostb` setup profiles.
+
+            #### Release Archives
+            - `FerroSTB-Windows-${{ steps.meta.outputs.tag }}.zip` - Single `ferrostb.exe` for Windows 10/11 (Run as Administrator).
+            - `FerroSTB-Linux-${{ steps.meta.outputs.tag }}.zip` / `.tar.gz` - Single `ferrostb` for Linux x86_64 (`sudo ./ferrostb`).
+            - `FerroSTB-macOS-${{ steps.meta.outputs.tag }}.zip` / `.tar.gz` - Universal binary for macOS (Apple Silicon & Intel - run `xattr -d com.apple.quarantine ./ferrostb` once, then `sudo ./ferrostb`).
+            - `SHA256SUMS.txt` - SHA-256 checksums for verifying all release archives.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,6 +1,6 @@
 [package]
 name = "ferrostb"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 build = "build.rs"
 description = "Unified single-binary native Slint Rust Suite: Jio STB TR-069 Unlocker (JHS & JMS) + Visual ADB Toolbox + Obtainium/Aurora APK Store + Advanced Shell"
