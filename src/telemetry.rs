@@ -23,6 +23,8 @@ pub struct TelemetrySnapshot {
     pub display_mode: String,
     pub network_info: String,
     pub uptime: String,
+    pub display_edid: String,
+    pub top_rss: String,
 }
 
 fn clean_prop(adb_bin: &Path, target: &str, prop: &str) -> String {
@@ -213,6 +215,68 @@ pub fn collect_telemetry(adb_bin: &Path, target: &str) -> TelemetrySnapshot {
         build_id, avb_state, lock_state, selinux, active_slot
     );
 
+
+    // Active HDMI EDID / Resolution / Refresh Rate / HDR Check (`dumpsys display`)
+    let disp_dump = adb::adb_shell(adb_bin, target, &["dumpsys", "display"]);
+    let mut display_edid = display_mode.clone();
+    for line in disp_dump.lines() {
+        if line.contains("mBaseDisplayInfo") || line.contains("DisplayDeviceInfo") {
+            let mut fps_str = String::new();
+            if let Some(pos) = line.find("fps=") {
+                fps_str = line[pos + 4..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit() || *c == '.')
+                    .collect();
+            } else if let Some(pos) = line.find("fps ") {
+                fps_str = line[pos + 4..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit() || *c == '.')
+                    .collect();
+            }
+            let hdr_status = if line.contains("supportedHdrTypes [") && !line.contains("supportedHdrTypes []") {
+                "HDR Supported"
+            } else if line.contains("hdrCapabilities") && !line.contains("supportedHdrTypes=[]") {
+                "HDR Capable"
+            } else {
+                "SDR Panel"
+            };
+            if !fps_str.is_empty() {
+                let fps_val: f64 = fps_str.parse().unwrap_or(60.0);
+                let hz_warn = if fps_val > 0.0 && fps_val < 45.0 { " (LOW Hz!)" } else { "" };
+                display_edid = format!("{} @ {:.0} Hz{}  •  {}", res_str, fps_val, hz_warn, hdr_status);
+            } else {
+                display_edid = format!("{}  •  {}", display_mode, hdr_status);
+            }
+            break;
+        }
+    }
+
+    // Top Resident Memory Consumers (RSS sorted in Rust -> MB)
+    let ps_out = adb::adb_shell(adb_bin, target, &["ps", "-A", "-o", "RSS,NAME"]);
+    let mut procs: Vec<(u64, String)> = Vec::new();
+    for line in ps_out.lines().skip(1) {
+        let mut parts = line.split_whitespace();
+        if let (Some(rss_s), Some(name)) = (parts.next(), parts.next()) {
+            if let Ok(rss_kb) = rss_s.parse::<u64>() {
+                if rss_kb >= 4096 {
+                    procs.push((rss_kb, name.to_string()));
+                }
+            }
+        }
+    }
+    procs.sort_by(|a, b| b.0.cmp(&a.0));
+    let top_rss = if procs.is_empty() {
+        "Unable to read process RSS table.".to_string()
+    } else {
+        procs
+            .into_iter()
+            .take(10)
+            .enumerate()
+            .map(|(i, (kb, name))| format!("{:>2}. {:>5.1} MB   {}", i + 1, kb as f64 / 1024.0, name))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
     TelemetrySnapshot {
         header_line,
         sub_line,
@@ -234,5 +298,7 @@ pub fn collect_telemetry(adb_bin: &Path, target: &str) -> TelemetrySnapshot {
         display_mode,
         network_info,
         uptime: if uptime.is_empty() { "Active".to_string() } else { uptime },
+        display_edid,
+        top_rss,
     }
 }

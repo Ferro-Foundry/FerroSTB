@@ -442,6 +442,8 @@ fn main() -> Result<()> {
                     u.set_tele_boot_sec(snap.boot_security.into());
                     u.set_tele_display(snap.display_mode.into());
                     u.set_tele_network(snap.network_info.into());
+                    u.set_tele_edid(snap.display_edid.into());
+                    u.set_tele_top_rss(snap.top_rss.into());
                 });
             });
         });
@@ -657,6 +659,201 @@ fn main() -> Result<()> {
                     }
                     Err(e) => show_toast(&weak_c, e),
                 }
+            });
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Performance, eMMC Maintenance, HDMI-CEC, Audio & RAM Suite (v1.4)
+    // -----------------------------------------------------------------------
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_run_emmc_maintenance(move || {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            show_toast(&weak, "Purging caches & running eMMC fstrim (may take 10-20s)...");
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let msg = assets::extract_adb_only()
+                    .map(|dir| adb::run_emmc_cache_maintenance(&assets::adb_bin_path(&dir), &target))
+                    .unwrap_or_else(|e| e.to_string());
+                show_toast(&weak_c, msg);
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_optimize_apps_art(move || {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            show_toast(&weak, "Optimizing 3rd-party sideloaded apps with ART speed-profile...");
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let Ok(dir) = assets::extract_adb_only() else {
+                    show_toast(&weak_c, "ADB extraction failed");
+                    return;
+                };
+                let w_prog = weak_c.clone();
+                let msg = adb::optimize_third_party_apps_art(
+                    &assets::adb_bin_path(&dir),
+                    &target,
+                    move |m| show_toast(&w_prog, m),
+                );
+                show_toast(&weak_c, msg);
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_apply_wifi_log_boost(move || {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let msg = assets::extract_adb_only()
+                    .map(|dir| adb::apply_zero_sleep_wifi_and_log_cut(&assets::adb_bin_path(&dir), &target))
+                    .unwrap_or_else(|e| e.to_string());
+                show_toast(&weak_c, msg);
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_set_dpad_speed(move |ms| {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let msg = assets::extract_adb_only()
+                    .map(|dir| adb::set_dpad_long_press_ms(&assets::adb_bin_path(&dir), &target, ms as u32))
+                    .unwrap_or_else(|e| e.to_string());
+                show_toast(&weak_c, msg);
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_enable_hdmi_cec(move || {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let msg = assets::extract_adb_only()
+                    .map(|dir| adb::enable_hdmi_cec(&assets::adb_bin_path(&dir), &target))
+                    .unwrap_or_else(|e| e.to_string());
+                show_toast(&weak_c, msg);
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_set_audio_mode(move |mode| {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            let m_str = mode.to_string();
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let msg = assets::extract_adb_only()
+                    .map(|dir| adb::set_audio_passthrough_mode(&assets::adb_bin_path(&dir), &target, &m_str))
+                    .unwrap_or_else(|e| e.to_string());
+                show_toast(&weak_c, msg);
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_flush_ram_4k(move || {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let msg = assets::extract_adb_only()
+                    .map(|dir| adb::flush_ram_for_4k(&assets::adb_bin_path(&dir), &target))
+                    .unwrap_or_else(|e| e.to_string());
+                show_toast(&weak_c, msg);
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_set_app_freezer(move |en| {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let msg = assets::extract_adb_only()
+                    .map(|dir| adb::set_cached_apps_freezer(&assets::adb_bin_path(&dir), &target, en))
+                    .unwrap_or_else(|e| e.to_string());
+                show_toast(&weak_c, msg);
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_set_cached_cap(move |cap| {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let msg = assets::extract_adb_only()
+                    .map(|dir| adb::set_cached_process_cap(&assets::adb_bin_path(&dir), &target, cap))
+                    .unwrap_or_else(|e| e.to_string());
+                show_toast(&weak_c, msg);
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_debloat_ram_group(move |grp| {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            let g_str = grp.to_string();
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let msg = assets::extract_adb_only()
+                    .map(|dir| adb::debloat_ram_target(&assets::adb_bin_path(&dir), &target, &g_str))
+                    .unwrap_or_else(|e| e.to_string());
+                show_toast(&weak_c, msg);
             });
         });
     }

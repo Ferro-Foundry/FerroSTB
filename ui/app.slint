@@ -397,6 +397,18 @@ export component MainWindow inherits Window {
     in-out property <bool> tele-auto-poll: false;
 
     callback refresh-telemetry();
+    in-out property <string> tele-edid: "--";
+    in-out property <string> tele-top-rss: "Click Refresh Now to inspect top resident memory consumers...";
+    callback run-emmc-maintenance();
+    callback optimize-apps-art();
+    callback apply-wifi-log-boost();
+    callback set-dpad-speed(int);
+    callback enable-hdmi-cec();
+    callback set-audio-mode(string);
+    callback flush-ram-4k();
+    callback set-app-freezer(bool);
+    callback set-cached-cap(bool);
+    callback debloat-ram-group(string);
     callback install-play-bundle();
     callback debloat-user0(string);
     callback restore-user0-apps();
@@ -526,6 +538,12 @@ export component MainWindow inherits Window {
                     icon-path: "M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M1 14h6 M9 8h6 M17 16h6";
                     active: root.active-tab == 4;
                     clicked => { root.active-tab = 4; }
+                }
+                NavRow {
+                    label: "Live Telemetry";
+                    icon-path: "M3 13h4l3-8 4 16 3-8h4";
+                    active: root.active-tab == 5;
+                    clicked => { root.active-tab = 5; root.refresh-telemetry(); }
                 }
 
                 if root.advanced-mode : NavRow {
@@ -1281,6 +1299,12 @@ export component MainWindow inherits Window {
                                             compact: true;
                                             clicked => { root.store-source-filter = 3; root.store-filter-changed(); }
                                         }
+                                        ActionButton {
+                                            label: "TV Apps Only";
+                                            variant: root.store-source-filter == 3 ? "primary" : "default";
+                                            compact: true;
+                                            clicked => { root.store-tv-only = !root.store-tv-only; }
+                                        }
                                     }
                                 }
 
@@ -1434,24 +1458,6 @@ export component MainWindow inherits Window {
                                                                         vertical-alignment: center;
                                                                     }
                                                                 }
-                                            Rectangle {
-                                                height: 18px;
-                                                border-radius: 4px;
-                                                background: app.is_tv ? #10b98122 : #f59e0b22;
-                                                border-width: 1px;
-                                                border-color: app.is_tv ? #10b98155 : #f59e0b55;
-                                                HorizontalLayout {
-                                                    padding-left: 6px;
-                                                    padding-right: 6px;
-                                                    Text {
-                                                        text: app.form_factor != "" ? app.form_factor : "Android TV";
-                                                        color: app.is_tv ? #34d399 : #fbbf24;
-                                                        font-size: 10px;
-                                                        font-weight: 700;
-                                                        vertical-alignment: center;
-                                                    }
-                                                }
-                                            }
                                                             }
 
                                                             Text {
@@ -1930,7 +1936,46 @@ export component MainWindow inherits Window {
                                 }
                             }
                         }
-                    }
+                    
+                        // Remote Button Remapper (Key Mapper) & 4K Aerial Screensaver
+                        Rectangle {
+                            background: #131622;
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: #38bdf833;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 8px;
+                                Text {
+                                    text: "Remote Button Remapper & 4K Aerial Screensaver";
+                                    color: #f3f4f6;
+                                    font-size: 13.5px;
+                                    font-weight: 700;
+                                }
+                                Text {
+                                    text: "Remap dead JioTV / JioCinema / Hotstar / Voice remote keys with FOSS Key Mapper (auto-enables Accessibility over ADB) or replace Jio's stock screensaver with Apple TV-style 4K Aerial Views.";
+                                    color: #9ca3af;
+                                    font-size: 11.5px;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    ActionButton {
+                                        horizontal-stretch: 1;
+                                        label: "Install & Auto-Setup Key Mapper";
+                                        variant: "primary";
+                                        clicked => { root.setup-key-mapper(); }
+                                    }
+                                    ActionButton {
+                                        horizontal-stretch: 1;
+                                        label: "Enable 4K Aerial Screensaver";
+                                        variant: "success";
+                                        clicked => { root.setup-aerial-views(); }
+                                    }
+                                }
+                            }
+                        }
+}
 
                     // ---------------------------------------------------
                     // VIEW 4: TWEAKS & REMOTE
@@ -2085,7 +2130,83 @@ export component MainWindow inherits Window {
                                 }
                             }
                         }
-                    }
+                    
+                        // Storage, eMMC, Wi-Fi & RAM Maintenance (Rootless - 0% Brick Risk)
+                        Rectangle {
+                            background: #131622;
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: #ffffff14;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 8px;
+                                Text {
+                                    text: "Storage, eMMC & RAM Performance Maintenance";
+                                    color: #f3f4f6;
+                                    font-size: 13.5px;
+                                    font-weight: 700;
+                                }
+                                Text {
+                                    text: "Purge streaming caches & run eMMC fstrim, ART-optimize sideloaded apps, cut Wi-Fi sleep/log noise, tune D-Pad speed, or reclaim ~260 MB RAM safely without unlocking.";
+                                    color: #9ca3af;
+                                    font-size: 11.5px;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    ActionButton { horizontal-stretch: 1; label: "Trim eMMC & Purge Caches"; variant: "primary"; clicked => { root.run-emmc-maintenance(); } }
+                                    ActionButton { horizontal-stretch: 1; label: "Optimize 3rd-Party Apps (ART)"; clicked => { root.optimize-apps-art(); } }
+                                    ActionButton { horizontal-stretch: 1; label: "Zero-Sleep Wi-Fi & Log Cut"; clicked => { root.apply-wifi-log-boost(); } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    ActionButton { horizontal-stretch: 1; label: "4K RAM Flush"; variant: "success"; clicked => { root.flush-ram-4k(); } }
+                                    ActionButton { horizontal-stretch: 1; label: "Snappy D-Pad (300ms)"; clicked => { root.set-dpad-speed(300); } }
+                                    ActionButton { horizontal-stretch: 1; label: "Stock D-Pad (500ms)"; clicked => { root.set-dpad-speed(500); } }
+                                    ActionButton { horizontal-stretch: 1; label: "App Freezer ON (A11)"; clicked => { root.set-app-freezer(true); } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    ActionButton { horizontal-stretch: 1; label: "Cap Cached Apps (4)"; clicked => { root.set-cached-cap(true); } }
+                                    ActionButton { horizontal-stretch: 1; label: "Stock Cache Limit"; clicked => { root.set-cached-cap(false); } }
+                                    ActionButton { horizontal-stretch: 1; label: "Debloat Clock/Calendar"; clicked => { root.debloat-ram-group("clock_cal"); } }
+                                    ActionButton { horizontal-stretch: 1; label: "Remove Preinstalled Netflix"; clicked => { root.debloat-ram-group("netflix"); } }
+                                }
+                            }
+                        }
+
+                        // TV HDMI-CEC, Surround Audio Passthrough & Cold-Boot-Safe AdBlock
+                        Rectangle {
+                            background: #131622;
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: #ffffff14;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 8px;
+                                Text {
+                                    text: "TV HDMI-CEC, Audio Passthrough & RethinkDNS AdBlock";
+                                    color: #f3f4f6;
+                                    font-size: 13.5px;
+                                    font-weight: 700;
+                                }
+                                Text {
+                                    text: "Control the STB with your TV remote via HDMI-CEC, switch between Auto / Stereo PCM / Surround Passthrough, or deploy RethinkDNS local VPN AdBlock (immune to 1970 cold-boot clock drift).";
+                                    color: #9ca3af;
+                                    font-size: 11.5px;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    ActionButton { horizontal-stretch: 1; label: "Enable HDMI-CEC"; variant: "primary"; clicked => { root.enable-hdmi-cec(); } }
+                                    ActionButton { horizontal-stretch: 1; label: "Audio: Auto"; clicked => { root.set-audio-mode("auto"); } }
+                                    ActionButton { horizontal-stretch: 1; label: "Audio: Stereo PCM"; clicked => { root.set-audio-mode("stereo"); } }
+                                    ActionButton { horizontal-stretch: 1; label: "Audio: Surround"; clicked => { root.set-audio-mode("surround"); } }
+                                    ActionButton { horizontal-stretch: 1; label: "RethinkDNS AdBlock"; variant: "success"; clicked => { root.setup-rethinkdns(); } }
+                                }
+                            }
+                        }
+}
 
                     // ---------------------------------------------------
                     // VIEW 5: ADVANCED ADB TERMINAL
@@ -2187,8 +2308,8 @@ export component MainWindow inherits Window {
     if root.toast-visible : Rectangle {
         x: parent.width - self.width - 20px;
         y: parent.height - self.height - 20px;
-        width: 440px;
-        height: 44px;
+        width: 560px;
+        
         border-radius: 10px;
         background: #181b24;
         border-width: 1px;
@@ -2209,7 +2330,7 @@ export component MainWindow inherits Window {
                 font-size: 12px;
                 font-weight: 500;
                 vertical-alignment: center;
-                overflow: elide;
+                wrap: word-wrap;
                 horizontal-stretch: 1;
             }
 

@@ -1328,7 +1328,13 @@ pub fn setup_key_mapper_on_stb<F: Fn(&str)>(
     );
 
     // Append Key Mapper Accessibility Service safely without clobbering existing services
-    let svc_component = "io.github.sds100.keymapper/io.github.sds100.keymapper.service.MyAccessibilityService";
+    let _ = adb_shell(adb_bin, target, &["dumpsys", "deviceidle", "whitelist", "+io.github.sds100.keymapper"]);
+    let km_dump = adb_shell(adb_bin, target, &["dumpsys", "package", pkg]);
+    let svc_component = if km_dump.contains("accessibility.MyAccessibilityService") {
+        "io.github.sds100.keymapper/io.github.sds100.keymapper.accessibility.MyAccessibilityService"
+    } else {
+        "io.github.sds100.keymapper/io.github.sds100.keymapper.service.MyAccessibilityService"
+    };
     let existing = adb_shell(
         adb_bin,
         target,
@@ -1427,7 +1433,9 @@ pub fn setup_aerial_views_on_stb<F: Fn(&str)>(
         &["settings", "put", "secure", "screensaver_default_component", dream_component],
     );
     let _ = adb_shell(adb_bin, target, &["cmd", "appops", "set", pkg_id, "APP_AUTO_START", "allow"]);
+    let _ = adb_shell(adb_bin, target, &["cmd", "appops", "set", pkg_id, "SYSTEM_ALERT_WINDOW", "allow"]);
     let _ = adb_shell(adb_bin, target, &["cmd", "dreams", "start-dreaming"]);
+    let _ = adb_shell(adb_bin, target, &["am", "start", "-n", "com.neilturner.aerialviews/.ui.screensaver.TestActivity"]);
 
     Ok("4K Aerial Views screensaver enabled & preview started!".to_string())
 }
@@ -1539,4 +1547,158 @@ pub fn sync_all_sideloaded_apps<F: Fn(&str)>(
         "App Sync complete: checked {} tracked app(s), updated {} package(s).",
         checked, updated
     ))
+}
+
+// ---------------------------------------------------------------------------
+// Rootless Performance, eMMC Maintenance, HDMI-CEC, Audio & RAM Suite (v1.4)
+// ---------------------------------------------------------------------------
+
+/// Purges all app caches (`pm trim-caches 4096G`) and runs eMMC NAND trim (`sm fstrim`).
+pub fn run_emmc_cache_maintenance(adb_bin: &Path, target: &str) -> String {
+    let _ = adb_shell(adb_bin, target, &["pm", "trim-caches", "4096G"]);
+    let trim_out = adb_shell(adb_bin, target, &["sm", "fstrim"]);
+    if trim_out.to_ascii_lowercase().contains("error") || trim_out.to_ascii_lowercase().contains("exception") {
+        format!("Caches purged (pm trim-caches). fstrim note: {}", trim_out.trim())
+    } else {
+        "eMMC Maintenance complete: app caches purged & NAND fstrim finished.".to_string()
+    }
+}
+
+/// Compiles hot code paths (`speed-profile`) for sideloaded 3rd-party apps only (safe for 8 GB eMMC).
+pub fn optimize_third_party_apps_art<F: Fn(&str)>(
+    adb_bin: &Path,
+    target: &str,
+    on_progress: F,
+) -> String {
+    let raw = adb_shell(adb_bin, target, &["pm", "list", "packages", "-3"]);
+    let pkgs: Vec<String> = raw
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("package:").map(|s| s.trim().to_string()))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if pkgs.is_empty() {
+        return "No 3rd-party apps found to optimize.".to_string();
+    }
+    let total = pkgs.len();
+    let mut ok_count = 0usize;
+    for (idx, pkg) in pkgs.iter().enumerate() {
+        on_progress(&format!("ART speed-profile ({}/{}): {}", idx + 1, total, pkg));
+        let out = adb_shell(adb_bin, target, &["cmd", "package", "compile", "-m", "speed-profile", pkg]);
+        if out.to_ascii_lowercase().contains("success") {
+            ok_count += 1;
+        }
+    }
+    format!("ART Optimization complete: compiled {}/{} sideloaded app(s) with speed-profile.", ok_count, total)
+}
+
+/// Applies Zero-Sleep Wi-Fi policy, disables background Wi-Fi/BLE scans & caps AOSP crash-log churn.
+pub fn apply_zero_sleep_wifi_and_log_cut(adb_bin: &Path, target: &str) -> String {
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "wifi_sleep_policy", "2"]);
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "wifi_scan_always_enabled", "0"]);
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "ble_scan_always_enabled", "0"]);
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "activity_starts_logging_enabled", "0"]);
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "send_action_app_error", "0"]);
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "dropbox_max_files", "1"]);
+    "Applied Zero-Sleep Wi-Fi, disabled background Wi-Fi/BLE scans & capped dropbox logs to 1.".to_string()
+}
+
+/// Sets D-Pad long-press responsiveness (300ms snappy vs 500ms stock).
+pub fn set_dpad_long_press_ms(adb_bin: &Path, target: &str, ms: u32) -> String {
+    let val = ms.to_string();
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "secure", "long_press_timeout", &val]);
+    format!("D-Pad long-press delay set to {} ms.", ms)
+}
+
+/// Enables HDMI-CEC One-Touch Play, TV remote passthrough & auto device power sync.
+pub fn enable_hdmi_cec(adb_bin: &Path, target: &str) -> String {
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "hdmi_control_enabled", "1"]);
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "hdmi_control_auto_device_off_enabled", "1"]);
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "hdmi_control_auto_wakeup_enabled", "1"]);
+    "HDMI-CEC enabled (One-Touch Play, Auto Wakeup & TV Remote Control active).".to_string()
+}
+
+/// Sets Android TV Encoded Surround Sound output mode:
+///   "auto"     -> 0 (Auto)
+///   "stereo"   -> 1 (Never / Force Stereo PCM for older TVs)
+///   "surround" -> 3 (Manual + AC3/EAC3/DTS/TrueHD/Atmos formats 5,6,7,8,14,17,18)
+pub fn set_audio_passthrough_mode(adb_bin: &Path, target: &str, mode: &str) -> String {
+    match mode {
+        "stereo" => {
+            let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "encoded_surround_output", "1"]);
+            "Audio output set to Force Stereo PCM (mode=1) for maximum TV compatibility.".to_string()
+        }
+        "surround" => {
+            let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "encoded_surround_output", "3"]);
+            let _ = adb_shell(
+                adb_bin,
+                target,
+                &["settings", "put", "global", "encoded_surround_output_enabled_formats", "5,6,7,8,14,17,18"],
+            );
+            "Audio output set to Manual Surround Passthrough (Dolby/DTS/Atmos formats enabled).".to_string()
+        }
+        _ => {
+            let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "encoded_surround_output", "0"]);
+            "Audio output restored to Auto (mode=0).".to_string()
+        }
+    }
+}
+
+/// Flushes all idle cached background apps (`am kill-all`) before heavy 4K streaming.
+pub fn flush_ram_for_4k(adb_bin: &Path, target: &str) -> String {
+    let _ = adb_shell(adb_bin, target, &["am", "kill-all"]);
+    "4K RAM Flush complete: cleared all idle background processes (am kill-all).".to_string()
+}
+
+/// Toggles Android 11 native Cached Apps Freezer (`enabled` vs `default`, takes effect on reboot).
+pub fn set_cached_apps_freezer(adb_bin: &Path, target: &str, enabled: bool) -> String {
+    let val = if enabled { "enabled" } else { "default" };
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "cached_apps_freezer", val]);
+    let status = adb_shell(adb_bin, target, &["dumpsys", "activity"]);
+    let active_note = if status.contains("use_freezer=true") {
+        " (kernel cgroup freezer active)"
+    } else {
+        " (reboot STB to apply)"
+    };
+    format!("Android 11 Cached Apps Freezer set to '{}'{}", val, active_note)
+}
+
+/// Sets cached background process limit (`max_cached_processes=4`) or restores stock Android default.
+pub fn set_cached_process_cap(adb_bin: &Path, target: &str, cap_to_four: bool) -> String {
+    if cap_to_four {
+        let _ = adb_shell(
+            adb_bin,
+            target,
+            &["settings", "put", "global", "activity_manager_constants", "max_cached_processes=4"],
+        );
+        "Cached process limit set to 4 (keeps launcher warm while freeing RAM).".to_string()
+    } else {
+        let _ = adb_shell(adb_bin, target, &["settings", "delete", "global", "activity_manager_constants"]);
+        "Restored stock Android activity_manager_constants defaults.".to_string()
+    }
+}
+
+/// Rootless `--user 0` removal of safe non-essential daemons (Clock + Calendar ~120 MB RSS)
+/// or opt-in preinstalled Netflix daemons (~140 MB RSS).
+pub fn debloat_ram_target(adb_bin: &Path, target: &str, group: &str) -> String {
+    let (label, pkgs): (&str, &[&str]) = match group {
+        "netflix" => (
+            "preinstalled Netflix daemons",
+            &["com.netflix.ninja", "com.netflix.partnertoken"],
+        ),
+        _ => (
+            "DeskClock & Calendar providers",
+            &["com.android.deskclock", "com.android.providers.calendar"],
+        ),
+    };
+    let mut removed = 0usize;
+    for &pkg in pkgs {
+        if is_critical_jio_package(pkg) {
+            continue;
+        }
+        let out = adb_shell(adb_bin, target, &["pm", "uninstall", "-k", "--user", "0", pkg]);
+        if out.to_ascii_lowercase().contains("success") {
+            removed += 1;
+        }
+    }
+    format!("Unbound {}/{} {} for user 0 (reversible via Restore All System Apps).", removed, pkgs.len(), label)
 }
