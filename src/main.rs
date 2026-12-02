@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adb;
+mod labs;
 mod assets;
 mod captive;
 mod cwmp;
@@ -333,6 +334,191 @@ fn main() -> Result<()> {
             );
             copy_to_clipboard(&summary);
             show_toast(&weak, "Copied prescribed STB Static IP settings to clipboard");
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Path C: Universal Non-Root Fixes (Wi-Fi Captive/Clock, 28m Sleep, BT Rescue)
+    // -----------------------------------------------------------------------
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_fix_wifi_and_clock(move || {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            show_toast(&weak, "Fixing Wi-Fi captive portal, Private DNS & NTP clock...");
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let msg = assets::extract_adb_only()
+                    .map(|dir| adb::fix_wifi_captive_and_clock(&assets::adb_bin_path(&dir), &target))
+                    .unwrap_or_else(|e| e.to_string());
+                show_toast(&weak_c, msg);
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_fix_sleep_and_home(move || {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            show_toast(&weak, "Disabling 28-min sleep popup & repairing Home key...");
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let msg = assets::extract_adb_only()
+                    .map(|dir| adb::fix_sleep_popup_and_home_key(&assets::adb_bin_path(&dir), &target))
+                    .unwrap_or_else(|e| e.to_string());
+                show_toast(&weak_c, msg);
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_restore_critical_jio(move || {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            show_toast(&weak, "Restoring critical Jio BT remote, Settings & SDK packages...");
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let msg = assets::extract_adb_only()
+                    .map(|dir| adb::restore_critical_jio_packages(&assets::adb_bin_path(&dir), &target))
+                    .unwrap_or_else(|e| e.to_string());
+                let m_c = msg.clone();
+                let _ = weak_c.upgrade_in_event_loop(move |u| u.set_shield_output(m_c.into()));
+                show_toast(&weak_c, msg);
+            });
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Hidden Labs (7-Click Secret Unlock, Read-Only Recon & Live Telemetry)
+    // -----------------------------------------------------------------------
+    {
+        let weak = ui.as_weak();
+        ui.on_labs_version_tapped(move || {
+            let _ = weak.upgrade_in_event_loop(|u| {
+                if u.get_labs_unlocked() {
+                    u.set_labs_panel_open(true);
+                    return;
+                }
+                let next = u.get_labs_tap_count() + 1;
+                u.set_labs_tap_count(next);
+                if next >= 7 {
+                    u.set_labs_unlocked(true);
+                    u.set_labs_panel_open(true);
+                } else if next >= 4 {
+                    let rem = 7 - next;
+                    let w_toast = u.as_weak();
+                    show_toast(&w_toast, format!("{} more click(s) to unlock Hidden Labs...", rem));
+                }
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_labs_run_recon(move || {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            show_toast(&weak, "Running deep read-only hardware & SELinux scan...");
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let res = assets::extract_adb_only()
+                    .map(|dir| {
+                        let rep = labs::run_hardware_recon(&assets::adb_bin_path(&dir), &target);
+                        labs::format_recon_summary(&rep)
+                    })
+                    .unwrap_or_else(|e| e.to_string());
+                let _ = weak_c.upgrade_in_event_loop(move |u| u.set_labs_recon_output(res.into()));
+                show_toast(&weak_c, "Hardware & SELinux capability scan complete");
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_labs_export_recon(move || {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let Ok(dir) = assets::extract_adb_only() else {
+                    show_toast(&weak_c, "ADB extraction failed");
+                    return;
+                };
+                let rep = labs::run_hardware_recon(&assets::adb_bin_path(&dir), &target);
+                if let Some(dest) = rfd::FileDialog::new()
+                    .set_title("Export Anonymized Board Capability Report")
+                    .set_file_name(format!("ferrostb-recon-{}.json", rep.model.replace(' ', "_")))
+                    .add_filter("JSON Report (*.json)", &["json"])
+                    .save_file()
+                {
+                    match serde_json::to_string_pretty(&rep)
+                        .map_err(|e| e.to_string())
+                        .and_then(|j| std::fs::write(&dest, j).map_err(|e| e.to_string()))
+                    {
+                        Ok(_) => show_toast(&weak_c, format!("Exported anonymized report to {}", dest.display())),
+                        Err(e) => show_toast(&weak_c, format!("Export failed: {}", e)),
+                    }
+                }
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_labs_refresh_telemetry(move || {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let txt = assets::extract_adb_only()
+                    .map(|dir| labs::fetch_live_telemetry(&assets::adb_bin_path(&dir), &target))
+                    .unwrap_or_else(|e| e.to_string());
+                let t_c = txt.clone();
+                let _ = weak_c.upgrade_in_event_loop(move |u| u.set_labs_telemetry_text(t_c.into()));
+                show_toast(&weak_c, txt);
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_labs_reboot_fastbootd(move || {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let res = assets::extract_adb_only()
+                    .map_err(|e| e.to_string())
+                    .and_then(|dir| labs::reboot_to_fastbootd(&assets::adb_bin_path(&dir), &target));
+                match res {
+                    Ok(m) => show_toast(&weak_c, m),
+                    Err(e) => show_toast(&weak_c, e),
+                }
+            });
         });
     }
 

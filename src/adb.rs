@@ -902,3 +902,108 @@ pub fn sync_clock_and_fix_ntp(adb_bin: &Path, target: &str) -> String {
         "Clock synced to PC time & auto-NTP fixed (time.google.com)".to_string()
     }
 }
+
+// ---------------------------------------------------------------------------
+// Path C: Critical Jio Package Hard-Guard (Protects BT Remote, Settings & ADB)
+// ---------------------------------------------------------------------------
+pub const CRITICAL_JIO_PACKAGES: &[&str] = &[
+    "com.jio.remote.btserver",
+    "com.jio.sdk",
+    "com.jio.overlay.common",
+    "com.jio.stb.bluetooth.profile.overlay",
+    "com.jio.tvsettings.overlay",
+    "com.rjil.jiostbsetting",
+    "com.media.jio.sso.stb",
+    "com.jio.tr069client",
+    "com.rjl.mobileremote.receiver",
+];
+
+pub fn is_critical_jio_package(pkg: &str) -> bool {
+    let low = pkg.trim().to_ascii_lowercase();
+    if CRITICAL_JIO_PACKAGES.iter().any(|&p| p == low) {
+        return true;
+    }
+    // Protect any Jio Settings/Provider/Bluetooth overlay package across firmware revisions
+    if (low.starts_with("com.jio.") || low.starts_with("com.rjil.")) && low.contains("overlay") {
+        return true;
+    }
+    false
+}
+
+/// 1-Click Rescue: Re-enables all critical Jio BT remote, SDK & Settings overlay packages.
+pub fn restore_critical_jio_packages(adb_bin: &Path, target: &str) -> String {
+    let mut restored = 0usize;
+    for &pkg in CRITICAL_JIO_PACKAGES {
+        let _ = adb_shell(adb_bin, target, &["cmd", "package", "install-existing", pkg]);
+        let out = adb_shell(adb_bin, target, &["pm", "enable", pkg]);
+        if out.to_ascii_lowercase().contains("enabled") {
+            restored += 1;
+        }
+    }
+    // Also restore any disabled Jio overlay packages dynamically
+    let disabled = adb_shell(adb_bin, target, &["pm", "list", "packages", "-d"]);
+    for line in disabled.lines() {
+        if let Some(pkg) = line.trim().strip_prefix("package:") {
+            if is_critical_jio_package(pkg) {
+                let _ = adb_shell(adb_bin, target, &["pm", "enable", pkg]);
+                restored += 1;
+            }
+        }
+    }
+    format!(
+        "Verified & restored {} critical Jio BT remote / Settings / SDK package(s).",
+        restored
+    )
+}
+
+/// 1-Click Fix: Wi-Fi 'Limited Connection / No Internet' + Cold-Boot Clock & Auto-NTP Sync.
+pub fn fix_wifi_captive_and_clock(adb_bin: &Path, target: &str) -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let epoch_ms = now.as_millis().to_string();
+
+    // 1. Disable broken Android captive portal probes that trigger 'No Internet' after debloating
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "captive_portal_mode", "0"]);
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "captive_portal_detection_enabled", "0"]);
+
+    // 2. Fix cold-boot NTP clock drift and turn off Private DNS (DoT fails TLS before cold-boot NTP)
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "private_dns_mode", "off"]);
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "auto_time", "1"]);
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "auto_time_zone", "1"]);
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "ntp_server", "time.google.com"]);
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "ntp_timeout", "15000"]);
+
+    // 3. Immediately push PC UTC clock so HTTPS works without waiting for a reboot
+    let _ = adb_shell(adb_bin, target, &["cmd", "alarm", "set-time", &epoch_ms]);
+
+    "Fixed Wi-Fi Limited Connection (captive_portal=0, DoT=off) & synced clock (NTP=time.google.com)".to_string()
+}
+
+/// 1-Click Fix: Disables the 28-minute inactivity sleep popup & repairs Home key / Setup Wizard flags.
+pub fn fix_sleep_popup_and_home_key(adb_bin: &Path, target: &str) -> String {
+    // 1. Disable 28-minute inactivity timer at both Settings and Package levels (24.1.39 / 25.1.9)
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "inactivity_window_timeout", "0"]);
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "inactivity_status", "false"]);
+    let pkg_res = adb_shell(
+        adb_bin,
+        target,
+        &["pm", "disable-user", "--user", "0", "com.jiostb.inactivitytimer"],
+    );
+
+    // 2. Repair broken Home key after debloating (user_setup_complete=0 bug on 24.1.39)
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "secure", "user_setup_complete", "1"]);
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "device_provisioned", "1"]);
+
+    let pkg_note = if pkg_res.to_ascii_lowercase().contains("disabled") {
+        "com.jiostb.inactivitytimer disabled"
+    } else {
+        "inactivity settings zeroed"
+    };
+    format!(
+        "Fixed 28-min sleep popup ({}) & repaired Home key (user_setup_complete=1)",
+        pkg_note
+    )
+}
