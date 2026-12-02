@@ -40,6 +40,12 @@ fn clean_prop(adb_bin: &Path, target: &str, prop: &str) -> String {
         .to_string()
 }
 
+fn path_exists_via_ls(adb_bin: &Path, target: &str, remote_path: &str, needle: &str) -> bool {
+    let out = adb::adb_shell(adb_bin, target, &["ls", remote_path]);
+    let low = out.to_ascii_lowercase();
+    low.contains(&needle.to_ascii_lowercase()) && !low.contains("no such file")
+}
+
 fn parse_asb_yyyymmdd(asb: &str) -> Option<u32> {
     let digits: String = asb.chars().filter(|c| c.is_ascii_digit()).collect();
     if digits.len() >= 8 {
@@ -50,6 +56,7 @@ fn parse_asb_yyyymmdd(asb: &str) -> Option<u32> {
 }
 
 /// 100% Read-Only Hardware, Silicon, SELinux & Post-2024 Bridge Scanner.
+/// Avoids `sh -c` quoting issues by invoking direct commands and parsing output in Rust.
 pub fn run_hardware_recon(adb_bin: &Path, target: &str) -> HardwareReconReport {
     let model = clean_prop(adb_bin, target, "ro.product.model");
     let board = clean_prop(adb_bin, target, "ro.product.board");
@@ -67,12 +74,8 @@ pub fn run_hardware_recon(adb_bin: &Path, target: &str) -> HardwareReconReport {
     let kernel_release = adb::adb_shell(adb_bin, target, &["uname", "-r"]).trim().to_string();
     let selinux_mode = adb::adb_shell(adb_bin, target, &["getenforce"]).trim().to_string();
 
-    let sdk_bin_check = adb::adb_shell(
-        adb_bin,
-        target,
-        &["sh", "-c", "test -f /system/bin/sdknativeservice && echo YES || echo NO"],
-    );
-    let sdknativeservice_bin_exists = sdk_bin_check.trim() == "YES";
+    let sdknativeservice_bin_exists =
+        path_exists_via_ls(adb_bin, target, "/system/bin/sdknativeservice", "sdknativeservice");
 
     let sdk_check = adb::adb_shell(adb_bin, target, &["service", "check", "com.jio.sdk.sdknativeservice"]);
     let sdknativeservice_found = sdk_check.to_ascii_lowercase().contains("found")
@@ -81,26 +84,15 @@ pub fn run_hardware_recon(adb_bin: &Path, target: &str) -> HardwareReconReport {
     let disabled_sdk = adb::adb_shell(adb_bin, target, &["pm", "list", "packages", "-d", "com.jio.sdk"]);
     let jio_sdk_disabled = disabled_sdk.contains("com.jio.sdk");
 
-    let droidlogic_check = adb::adb_shell(
-        adb_bin,
-        target,
-        &["sh", "-c", "test -f /vendor/framework/droidlogic.jar && echo YES || echo NO"],
-    );
-    let droidlogic_jar_present = droidlogic_check.trim() == "YES";
+    let droidlogic_jar_present =
+        path_exists_via_ls(adb_bin, target, "/vendor/framework/droidlogic.jar", "droidlogic.jar");
 
-    let syscontrol_check = adb::adb_shell(
-        adb_bin,
-        target,
-        &["sh", "-c", "ls /vendor/bin/hw/*systemcontrol* 2>/dev/null || echo NONE"],
-    );
-    let systemcontrol_hal_present = !syscontrol_check.trim().is_empty() && !syscontrol_check.contains("NONE");
+    let hw_bins = adb::adb_shell(adb_bin, target, &["ls", "/vendor/bin/hw"]);
+    let systemcontrol_hal_present = hw_bins.to_ascii_lowercase().contains("systemcontrol");
 
-    let env_check = adb::adb_shell(
-        adb_bin,
-        target,
-        &["sh", "-c", "ls /dev/block/by-name/env /dev/block/env 2>/dev/null || echo NONE"],
-    );
-    let env_partition_visible = !env_check.trim().is_empty() && !env_check.contains("NONE");
+    let by_name = adb::adb_shell(adb_bin, target, &["ls", "/dev/block/by-name"]);
+    let env_partition_visible = by_name.lines().any(|l| l.trim() == "env")
+        || path_exists_via_ls(adb_bin, target, "/dev/block/env", "env");
 
     let captive_portal_mode = adb::adb_shell(adb_bin, target, &["settings", "get", "global", "captive_portal_mode"])
         .trim()
@@ -121,35 +113,47 @@ pub fn run_hardware_recon(adb_bin: &Path, target: &str) -> HardwareReconReport {
 
     let mut recommended_actions = Vec::new();
     let (tier, safety_verdict) = if is_restricted_secure_boot {
-        recommended_actions.push("DO NOT write /dev/block/env — AF1/JMSD200Av2 Secure Boot enforces strict verification.".to_string());
+        recommended_actions.push("DO NOT write /dev/block/env - AF1/JMSD200Av2 Secure Boot enforces strict verification.".to_string());
         (
-            "TIER C — Secure Boot Protected Board (Write-Locked)".to_string(),
+            "TIER C - Secure Boot Protected Board (Write-Locked)".to_string(),
             "Hardware Secure Boot boundary detected. Stay on safe ADB administration.".to_string(),
         )
-    } else if cve_2024_31317_eligible && droidlogic_jar_present {
-        recommended_actions.push("ASB < 2024-06-01 with Amlogic droidlogic.jar present (pre-June 2024 path eligible).".to_string());
+    } else if cve_2024_31317_eligible && (droidlogic_jar_present || systemcontrol_hal_present) {
+        recommended_actions.push(format!(
+            "ASB {} (< 2024-06-01) with Amlogic ISystemControl HAL present - eligible for pre-June 2024 unlock path.",
+            security_patch
+        ));
         if sdknativeservice_found {
-            recommended_actions.push("sdknativeservice root bridge is LIVE (no CVE needed for stock boot dump).".to_string());
+            recommended_actions.push("sdknativeservice root bridge is ALSO LIVE (uid 0 Binder bridge for stock boot_a/b backup without CVE).".to_string());
+        } else if jio_sdk_disabled {
+            recommended_actions.push("com.jio.sdk is disabled - click 'Restore BT Remote & com.jio.sdk' to re-enable sdknativeservice.".to_string());
         }
         (
-            "TIER A — Pre-June 2024 Amlogic (Dual Path Eligible)".to_string(),
-            "Eligible hardware detected. Read-only diagnostics complete.".to_string(),
+            "TIER A - Pre-June 2024 Amlogic (Dual Path Eligible)".to_string(),
+            "Both pre-June 2024 Amlogic HAL and firmware checks passed. Read-only diagnostics complete.".to_string(),
         )
     } else if sdknativeservice_found || sdknativeservice_bin_exists || jio_sdk_disabled {
-        recommended_actions.push("CVE-2024-31317 is patched on this firmware (ASB >= 2024-06-01).".to_string());
+        if cve_2024_31317_eligible {
+            recommended_actions.push(format!(
+                "ASB {} is pre-June 2024, but Amlogic droidlogic.jar / ISystemControl HAL was not found.",
+                security_patch
+            ));
+        } else {
+            recommended_actions.push("CVE-2024-31317 is patched on this firmware (ASB >= 2024-06-01).".to_string());
+        }
         if sdknativeservice_found {
-            recommended_actions.push("Post-2024 opening: com.jio.sdk.sdknativeservice Binder service is LIVE.".to_string());
+            recommended_actions.push("Post-2024 opening: com.jio.sdk.sdknativeservice Binder service is LIVE (uid 0 root bridge).".to_string());
         } else if jio_sdk_disabled {
-            recommended_actions.push("com.jio.sdk is disabled — use 'Restore BT Remote & Settings' to re-enable it.".to_string());
+            recommended_actions.push("com.jio.sdk is disabled - use 'Restore BT Remote & com.jio.sdk' to re-enable it.".to_string());
         }
         (
-            "TIER B — Post-June 2024 (sdknativeservice Bridge Detected)".to_string(),
-            "Legacy Zygote CVE is patched, but Jio SDK native service is present on this firmware.".to_string(),
+            "TIER B - sdknativeservice Root Bridge Detected".to_string(),
+            "Jio's native SDK root service is present on this firmware (no CVE required for root shell / boot dump).".to_string(),
         )
     } else {
-        recommended_actions.push("Standard ADB-only box — no pre-2024 Amlogic unlock or sdknativeservice detected.".to_string());
+        recommended_actions.push("Standard ADB-only box - no pre-2024 Amlogic unlock or sdknativeservice detected.".to_string());
         (
-            "TIER C — Standard ADB-Only Board".to_string(),
+            "TIER C - Standard ADB-Only Board".to_string(),
             "Safe ADB administration & universal fixes supported; bootloader writes locked out.".to_string(),
         )
     };
@@ -162,7 +166,7 @@ pub fn run_hardware_recon(adb_bin: &Path, target: &str) -> HardwareReconReport {
     }
 
     HardwareReconReport {
-        schema_version: "1.2".to_string(),
+        schema_version: "1.3".to_string(),
         model: if model.is_empty() { "Unknown".to_string() } else { model },
         board: if board.is_empty() { "Unknown".to_string() } else { board },
         platform: if platform.is_empty() { "Unknown".to_string() } else { platform },
@@ -224,48 +228,102 @@ pub fn format_recon_summary(r: &HardwareReconReport) -> String {
         "------------------------------------------------------------".to_string(),
     ];
     for act in &r.recommended_actions {
-        lines.push(format!("• {}", act));
+        lines.push(format!("- {}", act));
     }
     lines.join("\n")
 }
 
-pub fn fetch_live_telemetry(adb_bin: &Path, target: &str) -> String {
-    let temp_raw = adb::adb_shell(
-        adb_bin,
-        target,
-        &["sh", "-c", "cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo 0"],
-    );
-    let temp_val: f64 = temp_raw.trim().parse::<f64>().unwrap_or(0.0);
-    let temp_c = if temp_val > 1000.0 { temp_val / 1000.0 } else { temp_val };
-
-    let meminfo = adb::adb_shell(adb_bin, target, &["sh", "-c", "grep -E 'MemTotal|MemAvailable' /proc/meminfo"]);
-    let mut total_kb = 0u64;
-    let mut avail_kb = 0u64;
-    for line in meminfo.lines() {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() >= 2 {
-            if parts[0].starts_with("MemTotal") {
-                total_kb = parts[1].parse().unwrap_or(0);
-            } else if parts[0].starts_with("MemAvailable") {
-                avail_kb = parts[1].parse().unwrap_or(0);
+fn read_cpu_temp_c(adb_bin: &Path, target: &str) -> Option<f64> {
+    // 1. Direct sysfs read (no sh -c quoting issues)
+    for zone in [
+        "/sys/class/thermal/thermal_zone0/temp",
+        "/sys/class/thermal/thermal_zone1/temp",
+    ] {
+        let raw = adb::adb_shell(adb_bin, target, &["cat", zone]);
+        if let Ok(v) = raw.trim().parse::<f64>() {
+            if v > 0.0 {
+                return Some(if v > 1000.0 { v / 1000.0 } else { v });
             }
         }
     }
-    let used_mb = total_kb.saturating_sub(avail_kb) / 1024;
+
+    // 2. Fallback to Android thermalservice (works even when sysfs is SELinux-denied to shell)
+    let dump = adb::adb_shell(adb_bin, target, &["dumpsys", "thermalservice"]);
+    for line in dump.lines() {
+        if let Some(pos) = line.find("mValue=") {
+            let after = &line[pos + 7..];
+            let num_str: String = after
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '.')
+                .collect();
+            if let Ok(v) = num_str.parse::<f64>() {
+                if v > 5.0 && v < 120.0 {
+                    return Some(v);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn fetch_live_telemetry(adb_bin: &Path, target: &str) -> String {
+    let temp_str = match read_cpu_temp_c(adb_bin, target) {
+        Some(c) => format!("{:.1}°C", c),
+        None => "N/A".to_string(),
+    };
+
+    // Direct `cat /proc/meminfo` parsed cleanly in Rust
+    let meminfo = adb::adb_shell(adb_bin, target, &["cat", "/proc/meminfo"]);
+    let mut total_kb = 0u64;
+    let mut avail_kb = 0u64;
+    let mut free_kb = 0u64;
+    for line in meminfo.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() >= 2 {
+            if parts[0] == "MemTotal:" {
+                total_kb = parts[1].parse().unwrap_or(0);
+            } else if parts[0] == "MemAvailable:" {
+                avail_kb = parts[1].parse().unwrap_or(0);
+            } else if parts[0] == "MemFree:" {
+                free_kb = parts[1].parse().unwrap_or(0);
+            }
+        }
+    }
+    let eff_avail = if avail_kb > 0 { avail_kb } else { free_kb };
+    let used_mb = total_kb.saturating_sub(eff_avail) / 1024;
     let total_mb = total_kb / 1024;
 
-    let uptime = adb::adb_shell(adb_bin, target, &["uptime", "-p"]).trim().to_string();
-    let wm_size = adb::adb_shell(adb_bin, target, &["wm", "size"]).lines().last().unwrap_or("").trim().to_string();
-    let wm_den = adb::adb_shell(adb_bin, target, &["wm", "density"]).lines().last().unwrap_or("").trim().to_string();
+    let wm_size = adb::adb_shell(adb_bin, target, &["wm", "size"]);
+    let res_str = wm_size
+        .lines()
+        .last()
+        .and_then(|l| l.split(':').nth(1))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|| "1920x1080".to_string());
+
+    let wm_den = adb::adb_shell(adb_bin, target, &["wm", "density"]);
+    let dpi_str = wm_den
+        .lines()
+        .last()
+        .and_then(|l| l.split(':').nth(1))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|| "320".to_string());
+
+    let uptime_raw = adb::adb_shell(adb_bin, target, &["uptime", "-p"]).trim().to_string();
+    let short_up = uptime_raw
+        .replace("up 0 weeks, 0 days, 0 hours, ", "up ")
+        .replace("up 0 weeks, 0 days, ", "up ")
+        .replace("minutes", "min")
+        .replace("hours", "h");
 
     format!(
-        "CPU Temp: {:.1}°C  |  RAM: {} / {} MB used  |  {} ({})  |  Uptime: {}",
-        temp_c,
+        "Temp: {} | RAM: {}/{} MB | {} @{}dpi | {}",
+        temp_str,
         used_mb,
         total_mb,
-        wm_size,
-        wm_den,
-        if uptime.is_empty() { "active" } else { &uptime }
+        res_str,
+        dpi_str,
+        if short_up.is_empty() { "active" } else { &short_up }
     )
 }
 
