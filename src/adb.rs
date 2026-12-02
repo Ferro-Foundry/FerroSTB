@@ -1187,3 +1187,344 @@ pub fn install_rootless_play_experience<F: Fn(&str)>(
         perm_note
     ))
 }
+
+// ---------------------------------------------------------------------------
+// Power Features v1.3: Key Mapper, Auto-Updater, RethinkDNS & Aerial Views
+// ---------------------------------------------------------------------------
+
+fn detect_device_abi(adb_bin: &Path, target: &str) -> String {
+    let abi = adb_shell(adb_bin, target, &["getprop", "ro.product.cpu.abi"])
+        .trim()
+        .to_string();
+    if abi.is_empty() {
+        "armeabi-v7a".to_string()
+    } else {
+        abi
+    }
+}
+
+fn resolve_fdroid_latest(pkg_id: &str) -> Result<(u64, String, String), String> {
+    let api_url = format!("https://f-droid.org/api/v1/packages/{}", pkg_id);
+    let raw = fetch_bytes(&api_url)?;
+    let json: serde_json::Value =
+        serde_json::from_slice(&raw).map_err(|e| format!("F-Droid JSON error for {}: {}", pkg_id, e))?;
+    let ver_code = json["suggestedVersionCode"]
+        .as_u64()
+        .ok_or_else(|| format!("No suggestedVersionCode for {}", pkg_id))?;
+    let mut ver_name = ver_code.to_string();
+    if let Some(pkgs) = json["packages"].as_array() {
+        for entry in pkgs {
+            if entry["versionCode"].as_u64() == Some(ver_code) {
+                if let Some(vn) = entry["versionName"].as_str() {
+                    ver_name = vn.to_string();
+                }
+                break;
+            }
+        }
+    }
+    let dl_url = format!("https://f-droid.org/repo/{}_{}.apk", pkg_id, ver_code);
+    Ok((ver_code, ver_name, dl_url))
+}
+
+fn resolve_github_latest_apk(repo: &str, preferred_abi: &str) -> Result<(String, String), String> {
+    let api_url = format!("https://api.github.com/repos/{}/releases/latest", repo);
+    let raw = fetch_bytes(&api_url)?;
+    let json: serde_json::Value =
+        serde_json::from_slice(&raw).map_err(|e| format!("GitHub API error for {}: {}", repo, e))?;
+    let tag = json["tag_name"].as_str().unwrap_or("latest").trim_start_matches('v').to_string();
+    let assets = json["assets"]
+        .as_array()
+        .ok_or_else(|| format!("No release assets in {}", repo))?;
+
+    let is_arm64 = preferred_abi.contains("arm64-v8a");
+    let mut best_url: Option<String> = None;
+    let mut fallback_url: Option<String> = None;
+
+    for a in assets {
+        let name = a["name"].as_str().unwrap_or("");
+        let dl = a["browser_download_url"].as_str().unwrap_or("");
+        if !name.ends_with(".apk") || dl.is_empty() {
+            continue;
+        }
+        let low = name.to_ascii_lowercase();
+        if is_arm64 && low.contains("arm64") {
+            best_url = Some(dl.to_string());
+            break;
+        } else if !is_arm64 && (low.contains("armeabi-v7a") || low.contains("arm32") || low.contains("armv7")) {
+            best_url = Some(dl.to_string());
+            break;
+        } else if !low.contains("x86") && !low.contains("arm64") && !low.contains("armeabi") {
+            fallback_url = Some(dl.to_string());
+        } else if fallback_url.is_none() && !low.contains("x86") {
+            fallback_url = Some(dl.to_string());
+        }
+    }
+
+    best_url
+        .or(fallback_url)
+        .map(|u| (tag, u))
+        .ok_or_else(|| format!("No compatible ARM .apk asset found in {}", repo))
+}
+
+fn get_installed_version_code(adb_bin: &Path, target: &str, pkg_id: &str) -> Option<u64> {
+    let dump = adb_shell(adb_bin, target, &["dumpsys", "package", pkg_id]);
+    for line in dump.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("versionCode=") {
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(vc) = digits.parse::<u64>() {
+                return Some(vc);
+            }
+        }
+    }
+    None
+}
+
+/// 1. Hardware Remote Button Remapper: Installs FOSS Key Mapper, unblocks Jio key hooks,
+/// enables Key Mapper's Accessibility Service over ADB, and launches it on the TV.
+pub fn setup_key_mapper_on_stb<F: Fn(&str)>(
+    adb_bin: &Path,
+    target: &str,
+    on_progress: F,
+) -> Result<String, String> {
+    let pkg = "io.github.sds100.keymapper";
+    let tmp_dir = std::env::temp_dir().join("ferrostb_power_tools");
+    let _ = std::fs::create_dir_all(&tmp_dir);
+
+    on_progress("Resolving latest FOSS Key Mapper from F-Droid...");
+    let (_, ver_name, dl_url) = resolve_fdroid_latest(pkg)?;
+    install_apk_from_url(
+        adb_bin,
+        target,
+        &tmp_dir,
+        &format!("Key Mapper v{}", ver_name),
+        &dl_url,
+        &on_progress,
+    )?;
+
+    on_progress("Unblocking Jio key hooks & enabling Key Mapper Accessibility Service...");
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "secure", "jio_key_block", "NONE"]);
+    let _ = adb_shell(
+        adb_bin,
+        target,
+        &["pm", "grant", pkg, "android.permission.WRITE_SECURE_SETTINGS"],
+    );
+    let _ = adb_shell(
+        adb_bin,
+        target,
+        &["cmd", "appops", "set", pkg, "SYSTEM_ALERT_WINDOW", "allow"],
+    );
+
+    // Append Key Mapper Accessibility Service safely without clobbering existing services
+    let svc_component = "io.github.sds100.keymapper/io.github.sds100.keymapper.service.MyAccessibilityService";
+    let existing = adb_shell(
+        adb_bin,
+        target,
+        &["settings", "get", "secure", "enabled_accessibility_services"],
+    )
+    .trim()
+    .to_string();
+    let new_services = if existing.is_empty() || existing == "null" {
+        svc_component.to_string()
+    } else if existing.contains(svc_component) {
+        existing
+    } else {
+        format!("{}:{}", existing, svc_component)
+    };
+    let _ = adb_shell(
+        adb_bin,
+        target,
+        &["settings", "put", "secure", "enabled_accessibility_services", &new_services],
+    );
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "secure", "accessibility_enabled", "1"]);
+    let _ = adb_shell(
+        adb_bin,
+        target,
+        &["monkey", "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1"],
+    );
+
+    Ok("Key Mapper installed & Accessibility Service enabled! Press '+' on TV to remap JioTV/Hotstar/Voice keys.".to_string())
+}
+
+/// 2. Rootless Local VPN AdBlock via RethinkDNS (works without broken cold-boot DoT TLS).
+pub fn setup_rethinkdns_on_stb<F: Fn(&str)>(
+    adb_bin: &Path,
+    target: &str,
+    on_progress: F,
+) -> Result<String, String> {
+    let abi = detect_device_abi(adb_bin, target);
+    let tmp_dir = std::env::temp_dir().join("ferrostb_power_tools");
+    let _ = std::fs::create_dir_all(&tmp_dir);
+
+    on_progress("Resolving latest RethinkDNS APK...");
+    let (pkg_id, ver_label, dl_url) = match resolve_github_latest_apk("celzero/rethink-app", &abi) {
+        Ok((tag, url)) => ("com.celzero.bravedns", format!("RethinkDNS v{}", tag), url),
+        Err(_) => {
+            let (_, vn, url) = resolve_fdroid_latest("com.celzero.bravedns")?;
+            ("com.celzero.bravedns", format!("RethinkDNS v{}", vn), url)
+        }
+    };
+
+    install_apk_from_url(adb_bin, target, &tmp_dir, &ver_label, &dl_url, &on_progress)?;
+
+    on_progress("Granting persistent VPN & auto-start permissions...");
+    let _ = adb_shell(adb_bin, target, &["cmd", "appops", "set", pkg_id, "ACTIVATE_VPN", "allow"]);
+    let _ = adb_shell(adb_bin, target, &["cmd", "appops", "set", pkg_id, "APP_AUTO_START", "allow"]);
+    let _ = adb_shell(
+        adb_bin,
+        target,
+        &["monkey", "-p", pkg_id, "-c", "android.intent.category.LAUNCHER", "1"],
+    );
+
+    Ok("RethinkDNS installed & VPN permission granted! Tap Start on TV for cold-boot-safe AdBlock & WireGuard.".to_string())
+}
+
+/// 3. 4K Apple TV-Style Aerial Screensaver via Aerial Views.
+pub fn setup_aerial_views_on_stb<F: Fn(&str)>(
+    adb_bin: &Path,
+    target: &str,
+    on_progress: F,
+) -> Result<String, String> {
+    let pkg_id = "com.neilturner.aerialviews";
+    let abi = detect_device_abi(adb_bin, target);
+    let tmp_dir = std::env::temp_dir().join("ferrostb_power_tools");
+    let _ = std::fs::create_dir_all(&tmp_dir);
+
+    on_progress("Resolving latest Aerial Views 4K Screensaver...");
+    let (tag, dl_url) = resolve_github_latest_apk("theothernt/AerialViews", &abi)?;
+    install_apk_from_url(
+        adb_bin,
+        target,
+        &tmp_dir,
+        &format!("Aerial Views v{}", tag),
+        &dl_url,
+        &on_progress,
+    )?;
+
+    on_progress("Setting Aerial Views as active Android TV Daydream screensaver...");
+    let dream_component = "com.neilturner.aerialviews/com.neilturner.aerialviews.ui.screensaver.DreamActivity";
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "secure", "screensaver_enabled", "1"]);
+    let _ = adb_shell(
+        adb_bin,
+        target,
+        &["settings", "put", "secure", "screensaver_components", dream_component],
+    );
+    let _ = adb_shell(
+        adb_bin,
+        target,
+        &["settings", "put", "secure", "screensaver_default_component", dream_component],
+    );
+    let _ = adb_shell(adb_bin, target, &["cmd", "appops", "set", pkg_id, "APP_AUTO_START", "allow"]);
+    let _ = adb_shell(adb_bin, target, &["cmd", "dreams", "start-dreaming"]);
+
+    Ok("4K Aerial Views screensaver enabled & preview started!".to_string())
+}
+
+/// 4. Auto-Updater Daemon: Checks installed 3rd-party apps on the STB against F-Droid & GitHub
+/// and updates outdated packages in one click.
+pub fn sync_all_sideloaded_apps<F: Fn(&str)>(
+    adb_bin: &Path,
+    target: &str,
+    on_progress: F,
+) -> Result<String, String> {
+    let installed_raw = adb_shell(adb_bin, target, &["pm", "list", "packages", "-3"]);
+    let mut installed_pkgs = Vec::new();
+    for line in installed_raw.lines() {
+        if let Some(pkg) = line.trim().strip_prefix("package:") {
+            installed_pkgs.push(pkg.trim().to_string());
+        }
+    }
+    if installed_pkgs.is_empty() {
+        return Ok("No 3rd-party sideloaded packages found on STB.".to_string());
+    }
+
+    let abi = detect_device_abi(adb_bin, target);
+    let tmp_dir = std::env::temp_dir().join("ferrostb_auto_updater");
+    let _ = std::fs::create_dir_all(&tmp_dir);
+
+    // Tracked F-Droid packages (exact versionCode comparison)
+    let fdroid_catalog: &[(&str, &str)] = &[
+        ("com.aurora.store", "Aurora Store"),
+        ("org.fdroid.fdroid", "F-Droid"),
+        ("org.courville.nova", "Nova Video Player"),
+        ("org.localsend.localsend_app", "LocalSend"),
+        ("org.schabi.newpipe", "NewPipe"),
+        ("io.github.sds100.keymapper", "Key Mapper"),
+        ("com.celzero.bravedns", "RethinkDNS"),
+        ("org.videolan.vlc", "VLC for Android"),
+    ];
+
+    let mut checked = 0usize;
+    let mut updated = 0usize;
+
+    for &(pkg_id, label) in fdroid_catalog {
+        if !installed_pkgs.iter().any(|p| p == pkg_id) {
+            continue;
+        }
+        checked += 1;
+        on_progress(&format!("Checking {} for updates...", label));
+        let Some(local_vc) = get_installed_version_code(adb_bin, target, pkg_id) else {
+            continue;
+        };
+        if let Ok((remote_vc, remote_vn, dl_url)) = resolve_fdroid_latest(pkg_id) {
+            if remote_vc > local_vc {
+                if install_apk_from_url(
+                    adb_bin,
+                    target,
+                    &tmp_dir,
+                    &format!("{} v{}", label, remote_vn),
+                    &dl_url,
+                    &on_progress,
+                )
+                .is_ok()
+                {
+                    updated += 1;
+                }
+            }
+        }
+    }
+
+    // Tracked GitHub-only TV apps (SmartTube, Aerial Views, Projectivy)
+    let github_catalog: &[(&str, &str, &str)] = &[
+        ("com.teamsmart.videomanager.tv", "SmartTube", "yuliskov/SmartTube"),
+        ("com.neilturner.aerialviews", "Aerial Views", "theothernt/AerialViews"),
+        ("spocky.xlauncher", "Projectivy Launcher", "spocky/miproja1"),
+    ];
+
+    for &(pkg_id, label, repo) in github_catalog {
+        if !installed_pkgs.iter().any(|p| p == pkg_id) {
+            continue;
+        }
+        checked += 1;
+        on_progress(&format!("Checking {} ({}) for updates...", label, repo));
+        let dump = adb_shell(adb_bin, target, &["dumpsys", "package", pkg_id]);
+        let local_vn = dump
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("versionName="))
+            .unwrap_or("")
+            .trim()
+            .to_string();
+
+        if let Ok((remote_tag, dl_url)) = resolve_github_latest_apk(repo, &abi) {
+            if !local_vn.is_empty() && !remote_tag.contains(&local_vn) && !local_vn.contains(&remote_tag) {
+                if install_apk_from_url(
+                    adb_bin,
+                    target,
+                    &tmp_dir,
+                    &format!("{} v{}", label, remote_tag),
+                    &dl_url,
+                    &on_progress,
+                )
+                .is_ok()
+                {
+                    updated += 1;
+                }
+            }
+        }
+    }
+
+    Ok(format!(
+        "App Sync complete: checked {} tracked app(s), updated {} package(s).",
+        checked, updated
+    ))
+}
