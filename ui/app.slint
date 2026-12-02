@@ -370,19 +370,38 @@ export component MainWindow inherits Window {
     callback fix-wifi-and-clock();
     callback fix-sleep-and-home();
     callback restore-critical-jio();
-    in-out property <int> labs-tap-count: 0;
-    in-out property <bool> labs-unlocked: false;
-    in-out property <bool> labs-panel-open: false;
-    in-out property <bool> labs-waiver-accepted: false;
-    in-out property <string> labs-waiver-input: "";
-    in-out property <string> labs-recon-output: "Click 'Run Deep Scan' to inspect Hardware, SELinux, sdknativeservice & UX health (100% Read-Only).";
-    in-out property <string> labs-telemetry-text: "Live Telemetry: Click Refresh Telemetry to inspect CPU Temp, RAM & Display Mode.";
 
-    callback labs-version-tapped();
-    callback labs-run-recon();
-    callback labs-export-recon();
-    callback labs-refresh-telemetry();
-    callback labs-reboot-fastbootd();
+    // Dedicated Live Telemetry properties
+    in-out property <string> tele-header: "Connect to your Jio STB to stream live thermal, memory & silicon telemetry";
+    in-out property <string> tele-sub: "Waiting for active ADB connection...";
+    in-out property <string> tele-temp-val: "-- °C";
+    in-out property <string> tele-temp-status: "IDLE";
+    in-out property <float> tele-temp-ratio: 0.0;
+    in-out property <string> tele-ram-val: "-- / -- MB";
+    in-out property <string> tele-ram-sub: "Connect STB to inspect memory";
+    in-out property <float> tele-ram-ratio: 0.0;
+    in-out property <string> tele-storage-val: "-- / -- GB";
+    in-out property <string> tele-storage-sub: "Internal /data partition";
+    in-out property <float> tele-storage-ratio: 0.0;
+    in-out property <string> tele-model: "--";
+    in-out property <string> tele-soc: "--";
+    in-out property <string> tele-firmware: "--";
+    in-out property <string> tele-kernel: "--";
+    in-out property <string> tele-patch: "--";
+    in-out property <string> tele-boot-sec: "--";
+    in-out property <string> tele-display: "--";
+    in-out property <string> tele-network: "--";
+    in-out property <bool> tele-auto-poll: false;
+
+    callback refresh-telemetry();
+    callback install-play-bundle();
+    callback debloat-user0(string);
+    callback restore-user0-apps();
+    callback unblock-jio-keys();
+
+
+
+
     callback remote-action(string, string);
     callback capture-screenshot();
     callback reboot-stb(string);
@@ -426,24 +445,11 @@ export component MainWindow inherits Window {
                             font-size: 16px;
                             font-weight: 700;
                         }
-                        Rectangle {
-                    height: 20px;
-                    background: transparent;
-                    Text {
+                        Text {
                             text: "v1.1.0 · Native Suite";
                             color: #6b7280;
                             font-size: 11px;
                         }
-                    TouchArea {
-                        clicked => { root.labs-version-tapped(); }
-                    }
-                }
-                if root.labs-unlocked : ActionButton {
-                    label: "Open Hidden Labs";
-                    variant: "danger";
-                    compact: true;
-                    clicked => { root.labs-panel-open = true; }
-                }
                     }
                 }
 
@@ -1184,6 +1190,40 @@ export component MainWindow inherits Window {
                     // VIEW 1: OBTAINIUM & AURORA STORE APK SEARCH + SIDELOAD
                     // ---------------------------------------------------
                     if root.active-tab == 1 : VerticalLayout {
+
+                        // 1-Click Rootless Google Play Experience (Aurora Store + microG)
+                        Rectangle {
+                            background: #121827;
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: #38bdf844;
+                            HorizontalLayout {
+                                padding: 14px;
+                                spacing: 12px;
+                                alignment: space-between;
+                                VerticalLayout {
+                                    spacing: 3px;
+                                    horizontal-stretch: 1;
+                                    Text {
+                                        text: "1-Click Rootless Google Play Experience (Aurora Store + microG)";
+                                        color: #38bdf8;
+                                        font-size: 13.5px;
+                                        font-weight: 700;
+                                    }
+                                    Text {
+                                        text: "Installs Aurora Store + microG Services (GmsCore & Companion), enables direct APK installs via appops, and unblocks remote keys — 0% brick risk, keeps Widevine L1 DRM.";
+                                        color: #cbd5e1;
+                                        font-size: 11.5px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                ActionButton {
+                                    label: "Install Play + microG";
+                                    variant: "primary";
+                                    clicked => { root.install-play-bundle(); }
+                                }
+                            }
+                        }
                         spacing: 14px;
 
                         Rectangle {
@@ -1434,6 +1474,50 @@ export component MainWindow inherits Window {
                     // VIEW 2: INSTALLED APPS & LOCAL APK SIDELOADER
                     // ---------------------------------------------------
                     if root.active-tab == 2 : VerticalLayout {
+
+                        // Rootless `--user 0` Deep Debloat & 1-Click Restore (0% Brick Risk)
+                        Rectangle {
+                            background: #131622;
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: #ffffff14;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 8px;
+                                Text {
+                                    text: "Rootless System Debloat (--user 0) & Instant Restore";
+                                    color: #f3f4f6;
+                                    font-size: 13.5px;
+                                    font-weight: 700;
+                                }
+                                Text {
+                                    text: "Unloads Jio ad trackers and bloatware for user 0 without modifying /system (0% brick risk). Critical Bluetooth remote & Settings packages are permanently protected.";
+                                    color: #9ca3af;
+                                    font-size: 11.5px;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    ActionButton {
+                                        horizontal-stretch: 1;
+                                        label: "Debloat Jio Ads & Telemetry";
+                                        variant: "primary";
+                                        clicked => { root.debloat-user0("ads"); }
+                                    }
+                                    ActionButton {
+                                        horizontal-stretch: 1;
+                                        label: "Debloat Jio Bloatware & Games";
+                                        clicked => { root.debloat-user0("bloat"); }
+                                    }
+                                    ActionButton {
+                                        horizontal-stretch: 1;
+                                        label: "Restore All System Apps";
+                                        variant: "success";
+                                        clicked => { root.restore-user0-apps(); }
+                                    }
+                                }
+                            }
+                        }
                         spacing: 14px;
 
                         Rectangle {
@@ -1942,7 +2026,7 @@ export component MainWindow inherits Window {
                                     HorizontalLayout {
                                         spacing: 8px;
                                         ActionButton { horizontal-stretch: 1; label: "Recovery Mode"; clicked => { root.reboot-stb("recovery"); } }
-                                        ActionButton { horizontal-stretch: 1; label: "Live Telemetry"; clicked => { root.labs-refresh-telemetry(); } }
+                                        ActionButton { horizontal-stretch: 1; label: "Unblock Jio Keys"; clicked => { root.unblock-jio-keys(); } }
                                     }
                                     HorizontalLayout {
                                         spacing: 8px;
@@ -2097,236 +2181,4 @@ export component MainWindow inherits Window {
             }
         }
     }
-
-    // -----------------------------------------------------------------------
-    // Hidden Labs Overlay (Unlisted — 7-click unlock + Typed Ownership Waiver)
-    // -----------------------------------------------------------------------
-    if root.labs-panel-open : Rectangle {
-        x: 0px;
-        y: 0px;
-        width: 100%;
-        height: 100%;
-        background: #090b12f2;
-
-        TouchArea {}
-
-        Rectangle {
-            x: 32px;
-            y: 24px;
-            width: parent.width - 64px;
-            height: parent.height - 48px;
-            background: #10131e;
-            border-radius: 12px;
-            border-width: 1px;
-            border-color: #ef444455;
-            clip: true;
-
-            VerticalLayout {
-                padding: 20px;
-                spacing: 12px;
-
-                HorizontalLayout {
-                    alignment: space-between;
-                    VerticalLayout {
-                        spacing: 2px;
-                        Text {
-                            text: "Hidden Labs — Read-Only Hardware, SELinux & sdknativeservice Recon";
-                            color: #fca5a5;
-                            font-size: 16px;
-                            font-weight: 700;
-                        }
-                        Text {
-                            text: "Session-only diagnostics & expert boot controls. Never advertised to everyday users.";
-                            color: #9ca3af;
-                            font-size: 11.5px;
-                        }
-                    }
-                    ActionButton {
-                        label: "Close Labs";
-                        compact: true;
-                        clicked => { root.labs-panel-open = false; }
-                    }
-                }
-
-                if !root.labs-waiver-accepted : Rectangle {
-                    background: #1a1219;
-                    border-radius: 10px;
-                    border-width: 1px;
-                    border-color: #ef444466;
-                    VerticalLayout {
-                        padding: 18px;
-                        spacing: 10px;
-                        Text {
-                            text: "Ownership & Hardware Risk Acknowledgement (Apache 2.0 AS-IS)";
-                            color: #f87171;
-                            font-size: 14px;
-                            font-weight: 700;
-                        }
-                        Text {
-                            text: "• You confirm you personally own this Set-Top Box and accept 100% responsibility for any actions taken inside Hidden Labs.\n• Amlogic USB Burn Mode is disabled on Jio STBs and U-Boot fastboot blocks flashing (only userspace fastbootd works).\n• FerroSTB and its contributors provide this software AS-IS with zero warranty or liability.";
-                            color: #e5e7eb;
-                            font-size: 12.5px;
-                            wrap: word-wrap;
-                        }
-                        Text {
-                            text: "Type  I OWN THIS STB  below to unlock Hidden Labs for this session:";
-                            color: #fbbf24;
-                            font-size: 12px;
-                            font-weight: 600;
-                        }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                height: 34px;
-                                background: #0b0d14;
-                                border-radius: 6px;
-                                border-width: 1px;
-                                border-color: root.labs-waiver-input == "I OWN THIS STB" ? #22c55e : #374151;
-                                TextInput {
-                                    x: 10px;
-                                    width: parent.width - 20px;
-                                    height: 100%;
-                                    vertical-alignment: center;
-                                    color: #f9fafb;
-                                    font-size: 13px;
-                                    text <=> root.labs-waiver-input;
-                                }
-                            }
-                            ActionButton {
-                                label: "Accept & Unlock Labs";
-                                variant: "danger";
-                                enabled: root.labs-waiver-input == "I OWN THIS STB";
-                                clicked => { root.labs-waiver-accepted = true; }
-                            }
-                        }
-                    }
-                }
-
-                if root.labs-waiver-accepted : Flickable {
-                    vertical-stretch: 1;
-                    viewport-height: 480px;
-
-                    VerticalLayout {
-                        spacing: 12px;
-                        width: parent.width;
-
-                        Rectangle {
-                            background: #141926;
-                            border-radius: 8px;
-                            border-width: 1px;
-                            border-color: #ffffff14;
-                            HorizontalLayout {
-                                padding: 10px;
-                                spacing: 10px;
-                                alignment: space-between;
-                                Text {
-                                    text: root.labs-telemetry-text;
-                                    color: #93c5fd;
-                                    font-size: 12px;
-                                    vertical-alignment: center;
-                                    wrap: word-wrap;
-                                    horizontal-stretch: 1;
-                                }
-                                ActionButton {
-                                    label: "Refresh Telemetry";
-                                    compact: true;
-                                    clicked => { root.labs-refresh-telemetry(); }
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            background: #141824;
-                            border-radius: 8px;
-                            border-width: 1px;
-                            border-color: #ffffff14;
-                            VerticalLayout {
-                                padding: 12px;
-                                spacing: 8px;
-                                HorizontalLayout {
-                                    alignment: space-between;
-                                    Text {
-                                        text: "Universal Hardware, SELinux & Post-2024 sdknativeservice Scanner (Read-Only)";
-                                        color: #f3f4f6;
-                                        font-size: 13px;
-                                        font-weight: 600;
-                                        vertical-alignment: center;
-                                    }
-                                    HorizontalLayout {
-                                        spacing: 6px;
-                                        ActionButton {
-                                            label: "Run Deep Scan";
-                                            variant: "primary";
-                                            compact: true;
-                                            clicked => { root.labs-run-recon(); }
-                                        }
-                                        ActionButton {
-                                            label: "Export Anon .json";
-                                            compact: true;
-                                            clicked => { root.labs-export-recon(); }
-                                        }
-                                    }
-                                }
-                                Rectangle {
-                                    min-height: 195px;
-                                    background: #0b0d14;
-                                    border-radius: 6px;
-                                    border-width: 1px;
-                                    border-color: #ffffff10;
-                                    Text {
-                                        x: 10px;
-                                        y: 8px;
-                                        width: parent.width - 20px;
-                                        text: root.labs-recon-output;
-                                        color: #d1d5db;
-                                        font-size: 11.5px;
-                                        wrap: word-wrap;
-                                    }
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            background: #141824;
-                            border-radius: 8px;
-                            border-width: 1px;
-                            border-color: #ef444433;
-                            VerticalLayout {
-                                padding: 12px;
-                                spacing: 8px;
-                                Text {
-                                    text: "Expert Bridge & Boot Controls (Isolated from Everyday UI)";
-                                    color: #fca5a5;
-                                    font-size: 13px;
-                                    font-weight: 600;
-                                }
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    ActionButton {
-                                        horizontal-stretch: 1;
-                                        label: "Restore BT Remote & com.jio.sdk";
-                                        clicked => { root.restore-critical-jio(); }
-                                    }
-                                    ActionButton {
-                                        horizontal-stretch: 1;
-                                        label: "Reboot to fastbootd (Userspace)";
-                                        variant: "primary";
-                                        clicked => { root.labs-reboot-fastbootd(); }
-                                    }
-                                    ActionButton {
-                                        horizontal-stretch: 1;
-                                        label: "U-Boot Bootloader (Read-Only)";
-                                        variant: "danger";
-                                        clicked => { root.reboot-stb("bootloader"); }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
 }

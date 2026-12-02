@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adb;
-mod labs;
+mod telemetry;
 mod assets;
 mod captive;
 mod cwmp;
@@ -400,58 +400,15 @@ fn main() -> Result<()> {
         });
     }
 
+
     // -----------------------------------------------------------------------
-    // Hidden Labs (7-Click Secret Unlock, Read-Only Recon & Live Telemetry)
+    // Dedicated Live Telemetry, Rootless Play Store & `--user 0` Deep Debloat
     // -----------------------------------------------------------------------
-    {
-        let weak = ui.as_weak();
-        ui.on_labs_version_tapped(move || {
-            let _ = weak.upgrade_in_event_loop(|u| {
-                if u.get_labs_unlocked() {
-                    u.set_labs_panel_open(true);
-                    return;
-                }
-                let next = u.get_labs_tap_count() + 1;
-                u.set_labs_tap_count(next);
-                if next >= 7 {
-                    u.set_labs_unlocked(true);
-                    u.set_labs_panel_open(true);
-                } else if next >= 4 {
-                    let rem = 7 - next;
-                    let w_toast = u.as_weak();
-                    show_toast(&w_toast, format!("{} more click(s) to unlock Hidden Labs...", rem));
-                }
-            });
-        });
-    }
     {
         let rt_c = rt.clone();
         let st = state.clone();
         let weak = ui.as_weak();
-        ui.on_labs_run_recon(move || {
-            let Some(target) = st.active_target() else {
-                show_toast(&weak, "Connect to your Jio STB first");
-                return;
-            };
-            show_toast(&weak, "Running deep read-only hardware & SELinux scan...");
-            let weak_c = weak.clone();
-            rt_c.spawn_blocking(move || {
-                let res = assets::extract_adb_only()
-                    .map(|dir| {
-                        let rep = labs::run_hardware_recon(&assets::adb_bin_path(&dir), &target);
-                        labs::format_recon_summary(&rep)
-                    })
-                    .unwrap_or_else(|e| e.to_string());
-                let _ = weak_c.upgrade_in_event_loop(move |u| u.set_labs_recon_output(res.into()));
-                show_toast(&weak_c, "Hardware & SELinux capability scan complete");
-            });
-        });
-    }
-    {
-        let rt_c = rt.clone();
-        let st = state.clone();
-        let weak = ui.as_weak();
-        ui.on_labs_export_recon(move || {
+        ui.on_refresh_telemetry(move || {
             let Some(target) = st.active_target() else {
                 show_toast(&weak, "Connect to your Jio STB first");
                 return;
@@ -462,21 +419,28 @@ fn main() -> Result<()> {
                     show_toast(&weak_c, "ADB extraction failed");
                     return;
                 };
-                let rep = labs::run_hardware_recon(&assets::adb_bin_path(&dir), &target);
-                if let Some(dest) = rfd::FileDialog::new()
-                    .set_title("Export Anonymized Board Capability Report")
-                    .set_file_name(format!("ferrostb-recon-{}.json", rep.model.replace(' ', "_")))
-                    .add_filter("JSON Report (*.json)", &["json"])
-                    .save_file()
-                {
-                    match serde_json::to_string_pretty(&rep)
-                        .map_err(|e| e.to_string())
-                        .and_then(|j| std::fs::write(&dest, j).map_err(|e| e.to_string()))
-                    {
-                        Ok(_) => show_toast(&weak_c, format!("Exported anonymized report to {}", dest.display())),
-                        Err(e) => show_toast(&weak_c, format!("Export failed: {}", e)),
-                    }
-                }
+                let snap = telemetry::collect_telemetry(&assets::adb_bin_path(&dir), &target);
+                let _ = weak_c.upgrade_in_event_loop(move |u| {
+                    u.set_tele_header(snap.header_line.into());
+                    u.set_tele_sub(snap.sub_line.into());
+                    u.set_tele_temp_val(snap.temp_display.into());
+                    u.set_tele_temp_status(snap.temp_status.into());
+                    u.set_tele_temp_ratio(snap.temp_ratio);
+                    u.set_tele_ram_val(snap.ram_display.into());
+                    u.set_tele_ram_sub(snap.ram_sub.into());
+                    u.set_tele_ram_ratio(snap.ram_ratio);
+                    u.set_tele_storage_val(snap.storage_display.into());
+                    u.set_tele_storage_sub(snap.storage_sub.into());
+                    u.set_tele_storage_ratio(snap.storage_ratio);
+                    u.set_tele_model(snap.model.into());
+                    u.set_tele_soc(snap.board_soc.into());
+                    u.set_tele_firmware(snap.firmware.into());
+                    u.set_tele_kernel(snap.kernel.into());
+                    u.set_tele_patch(snap.security_patch.into());
+                    u.set_tele_boot_sec(snap.boot_security.into());
+                    u.set_tele_display(snap.display_mode.into());
+                    u.set_tele_network(snap.network_info.into());
+                });
             });
         });
     }
@@ -484,40 +448,85 @@ fn main() -> Result<()> {
         let rt_c = rt.clone();
         let st = state.clone();
         let weak = ui.as_weak();
-        ui.on_labs_refresh_telemetry(move || {
+        ui.on_install_play_bundle(move || {
             let Some(target) = st.active_target() else {
                 show_toast(&weak, "Connect to your Jio STB first");
                 return;
             };
+            show_toast(&weak, "Installing Aurora Store + microG Play Services...");
             let weak_c = weak.clone();
             rt_c.spawn_blocking(move || {
-                let txt = assets::extract_adb_only()
-                    .map(|dir| labs::fetch_live_telemetry(&assets::adb_bin_path(&dir), &target))
-                    .unwrap_or_else(|e| e.to_string());
-                let t_c = txt.clone();
-                let _ = weak_c.upgrade_in_event_loop(move |u| u.set_labs_telemetry_text(t_c.into()));
-                show_toast(&weak_c, txt);
-            });
-        });
-    }
-    {
-        let rt_c = rt.clone();
-        let st = state.clone();
-        let weak = ui.as_weak();
-        ui.on_labs_reboot_fastbootd(move || {
-            let Some(target) = st.active_target() else {
-                show_toast(&weak, "Connect to your Jio STB first");
-                return;
-            };
-            let weak_c = weak.clone();
-            rt_c.spawn_blocking(move || {
-                let res = assets::extract_adb_only()
-                    .map_err(|e| e.to_string())
-                    .and_then(|dir| labs::reboot_to_fastbootd(&assets::adb_bin_path(&dir), &target));
+                let Ok(dir) = assets::extract_adb_only() else {
+                    show_toast(&weak_c, "ADB extraction failed");
+                    return;
+                };
+                let w_prog = weak_c.clone();
+                let res = adb::install_rootless_play_experience(
+                    &assets::adb_bin_path(&dir),
+                    &target,
+                    move |msg| show_toast(&w_prog, msg),
+                );
                 match res {
                     Ok(m) => show_toast(&weak_c, m),
                     Err(e) => show_toast(&weak_c, e),
                 }
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_debloat_user0(move |cat| {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            let cat_str = cat.to_string();
+            show_toast(&weak, "Running rootless --user 0 debloat...");
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let msg = assets::extract_adb_only()
+                    .map(|dir| adb::debloat_user0_category(&assets::adb_bin_path(&dir), &target, &cat_str))
+                    .unwrap_or_else(|e| e.to_string());
+                show_toast(&weak_c, msg);
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_restore_user0_apps(move || {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            show_toast(&weak, "Restoring system apps via install-existing...");
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let msg = assets::extract_adb_only()
+                    .map(|dir| adb::restore_user0_system_apps(&assets::adb_bin_path(&dir), &target))
+                    .unwrap_or_else(|e| e.to_string());
+                show_toast(&weak_c, msg);
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_unblock_jio_keys(move || {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let msg = assets::extract_adb_only()
+                    .map(|dir| adb::configure_rootless_play_permissions(&assets::adb_bin_path(&dir), &target))
+                    .unwrap_or_else(|e| e.to_string());
+                show_toast(&weak_c, msg);
             });
         });
     }

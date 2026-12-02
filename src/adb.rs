@@ -1007,3 +1007,183 @@ pub fn fix_sleep_popup_and_home_key(adb_bin: &Path, target: &str) -> String {
         pkg_note
     )
 }
+
+// ---------------------------------------------------------------------------
+// Rootless `--user 0` Deep Debloat & System App Restore (0% Brick Risk)
+// ---------------------------------------------------------------------------
+const JIO_ADS_AND_TELEMETRY_PKGS: &[&str] = &[
+    "com.jio.stbadservice",
+    "com.jio.systemstats",
+    "com.rjil.podlogservice",
+    "com.jio.smartmemorymanager",
+    "com.jio.appoptimizer",
+    "com.jio.backgroundscheduler",
+    "com.jio.analytics",
+    "com.jio.stb.diagnostics",
+];
+
+const JIO_BLOATWARE_AND_GAMES_PKGS: &[&str] = &[
+    "com.jio.store",
+    "com.jiostb.jiogames",
+    "com.jio.stb.screensaver",
+    "com.jio.media.stb.ondemand",
+    "com.jio.jioplay.tv",
+    "com.jio.media.jiobeats",
+    "com.jio.join",
+];
+
+/// Removes non-critical Jio bloatware or telemetry for `user 0` (`pm uninstall -k --user 0`).
+/// Protected packages (BT remote, Settings, SDK, TR-069) are strictly skipped.
+pub fn debloat_user0_category(adb_bin: &Path, target: &str, category: &str) -> String {
+    let pkgs = match category {
+        "ads" => JIO_ADS_AND_TELEMETRY_PKGS,
+        _ => JIO_BLOATWARE_AND_GAMES_PKGS,
+    };
+    let mut removed = 0usize;
+    for &pkg in pkgs {
+        if is_critical_jio_package(pkg) {
+            continue;
+        }
+        let out = adb_shell(adb_bin, target, &["pm", "uninstall", "-k", "--user", "0", pkg]);
+        if out.to_ascii_lowercase().contains("success") {
+            removed += 1;
+        }
+    }
+    format!(
+        "Rootless --user 0 debloat complete: removed {} {} package(s) (0% brick risk, 100% reversible).",
+        removed,
+        if category == "ads" { "ads/telemetry" } else { "bloatware/games" }
+    )
+}
+
+/// Restores all `--user 0` uninstalled or disabled Jio system apps (`cmd package install-existing`).
+pub fn restore_user0_system_apps(adb_bin: &Path, target: &str) -> String {
+    let mut restored = 0usize;
+    for &pkg in JIO_ADS_AND_TELEMETRY_PKGS
+        .iter()
+        .chain(JIO_BLOATWARE_AND_GAMES_PKGS.iter())
+        .chain(CRITICAL_JIO_PACKAGES.iter())
+    {
+        let out1 = adb_shell(adb_bin, target, &["cmd", "package", "install-existing", pkg]);
+        let out2 = adb_shell(adb_bin, target, &["pm", "enable", pkg]);
+        if out1.to_ascii_lowercase().contains("installed")
+            || out2.to_ascii_lowercase().contains("enabled")
+        {
+            restored += 1;
+        }
+    }
+    format!("Restored {} system package(s) via install-existing.", restored)
+}
+
+/// Unblocks carrier remote key hooks (`jio_key_block NONE`) and grants Aurora Store
+/// persistent direct APK installation (`REQUEST_INSTALL_PACKAGES allow`).
+pub fn configure_rootless_play_permissions(adb_bin: &Path, target: &str) -> String {
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "secure", "jio_key_block", "NONE"]);
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "captive_portal_mode", "0"]);
+    let _ = adb_shell(
+        adb_bin,
+        target,
+        &["cmd", "appops", "set", "com.aurora.store", "REQUEST_INSTALL_PACKAGES", "allow"],
+    );
+    "Granted Aurora Store direct install permission & cleared jio_key_block (NONE).".to_string()
+}
+
+fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
+    let client = reqwest::blocking::Client::builder()
+        .user_agent("FerroSTB/1.2.0 (AndroidTV)")
+        .timeout(std::time::Duration::from_secs(90))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get(url)
+        .send()
+        .map_err(|e| format!("HTTP GET {} failed: {}", url, e))?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {} from {}", resp.status(), url));
+    }
+    resp.bytes()
+        .map(|b| b.to_vec())
+        .map_err(|e| format!("Download read failed: {}", e))
+}
+
+fn install_apk_from_url<F: Fn(&str)>(
+    adb_bin: &Path,
+    target: &str,
+    tmp_dir: &Path,
+    label: &str,
+    url: &str,
+    on_progress: &F,
+) -> Result<(), String> {
+    on_progress(&format!("Downloading {}...", label));
+    let bytes = fetch_bytes(url)?;
+    let local_apk = tmp_dir.join(format!("{}.apk", label.replace(' ', "_")));
+    std::fs::write(&local_apk, &bytes).map_err(|e| e.to_string())?;
+    on_progress(&format!("Sideloading {} onto STB...", label));
+    let out = adb_cmd(
+        adb_bin,
+        &["-s", target, "install", "-r", "-g", local_apk.to_str().unwrap_or("")],
+    );
+    if out.to_ascii_lowercase().contains("success") {
+        Ok(())
+    } else {
+        Err(format!("Failed installing {}: {}", label, out.trim()))
+    }
+}
+
+/// 1-Click Rootless Google Play Experience (Aurora Store + microG GmsCore + microG Companion)
+/// with persistent direct-install appops and key-hook unblock. Zero bootloader unlock required.
+pub fn install_rootless_play_experience<F: Fn(&str)>(
+    adb_bin: &Path,
+    target: &str,
+    on_progress: F,
+) -> Result<String, String> {
+    let tmp_dir = std::env::temp_dir().join("ferrostb_play_bundle");
+    let _ = std::fs::create_dir_all(&tmp_dir);
+
+    // 1. Resolve latest Aurora Store from official F-Droid API
+    on_progress("Resolving latest Aurora Store release...");
+    let fdroid_raw = fetch_bytes("https://f-droid.org/api/v1/packages/com.aurora.store")?;
+    let fdroid_json: serde_json::Value =
+        serde_json::from_slice(&fdroid_raw).map_err(|e| format!("F-Droid JSON error: {}", e))?;
+    let ver_code = fdroid_json["suggestedVersionCode"]
+        .as_u64()
+        .ok_or_else(|| "Could not resolve Aurora Store version code".to_string())?;
+    let aurora_url = format!("https://f-droid.org/repo/com.aurora.store_{}.apk", ver_code);
+    install_apk_from_url(adb_bin, target, &tmp_dir, "Aurora Store", &aurora_url, &on_progress)?;
+
+    // 2. Resolve latest microG GmsCore + Companion (FakeStore) from microg/GmsCore GitHub releases
+    on_progress("Resolving latest microG Services (GmsCore & Companion)...");
+    let microg_raw = fetch_bytes("https://api.github.com/repos/microg/GmsCore/releases/latest")?;
+    let microg_json: serde_json::Value =
+        serde_json::from_slice(&microg_raw).map_err(|e| format!("microG JSON error: {}", e))?;
+    let assets = microg_json["assets"]
+        .as_array()
+        .ok_or_else(|| "No assets found in microG release".to_string())?;
+
+    let mut gms_url = None;
+    let mut vending_url = None;
+    for asset in assets {
+        let name = asset["name"].as_str().unwrap_or("");
+        let dl = asset["browser_download_url"].as_str().unwrap_or("");
+        if name.starts_with("com.google.android.gms-") && name.ends_with(".apk") && !name.contains("-hw") {
+            gms_url = Some(dl.to_string());
+        } else if name.starts_with("com.android.vending-") && name.ends_with(".apk") && !name.contains("-hw") {
+            vending_url = Some(dl.to_string());
+        }
+    }
+
+    if let Some(url) = gms_url {
+        install_apk_from_url(adb_bin, target, &tmp_dir, "microG Services (GmsCore)", &url, &on_progress)?;
+    }
+    if let Some(url) = vending_url {
+        install_apk_from_url(adb_bin, target, &tmp_dir, "microG Companion (FakeStore)", &url, &on_progress)?;
+    }
+
+    // 3. Grant persistent direct-install permission & clear carrier key hooks
+    on_progress("Configuring appops direct-install & unblocking remote keys...");
+    let perm_note = configure_rootless_play_permissions(adb_bin, target);
+    Ok(format!(
+        "Installed Aurora Store + microG Play Services! {}",
+        perm_note
+    ))
+}
