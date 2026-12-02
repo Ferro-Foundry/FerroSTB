@@ -826,7 +826,7 @@ fn main() -> Result<()> {
         let p_cache = pkgs_cache.clone();
         let weak = ui.as_weak();
         ui.on_store_install_app(move |idx| {
-            let Some(target) = st.active_target() else {
+            let Some(_target) = st.active_target() else {
                 show_toast(&weak, "Connect to your Jio STB in the banner above before sideloading.");
                 return;
             };

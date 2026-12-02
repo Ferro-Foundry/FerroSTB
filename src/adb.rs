@@ -1119,10 +1119,22 @@ fn install_apk_from_url<F: Fn(&str)>(
     let local_apk = tmp_dir.join(format!("{}.apk", label.replace(' ', "_")));
     std::fs::write(&local_apk, &bytes).map_err(|e| e.to_string())?;
     on_progress(&format!("Sideloading {} onto STB...", label));
-    let out = adb_cmd(
-        adb_bin,
-        &["-s", target, "install", "-r", "-g", local_apk.to_str().unwrap_or("")],
-    );
+    let mut cmd = std::process::Command::new(adb_bin);
+    cmd.args(["-s", target, "install", "-r", "-g", local_apk.to_str().unwrap_or("")]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = match cmd.output() {
+        Ok(o) => format!(
+            "{}
+{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+        Err(e) => return Err(format!("Failed running adb install for {}: {}", label, e)),
+    };
     if out.to_ascii_lowercase().contains("success") {
         Ok(())
     } else {
