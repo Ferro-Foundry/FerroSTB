@@ -134,6 +134,8 @@ fn apply_store_filter(ui: &MainWindow, entries: &[store::StoreEntry], icons: &Ic
                 initials: e.initials.clone().into(),
                 has_icon,
                 icon,
+                form_factor: store::classify_tv_form_factor(&e.pkg_id, &e.name, &e.summary).0.into(),
+                is_tv: store::classify_tv_form_factor(&e.pkg_id, &e.name, &e.summary).1,
             }
         })
         .collect();
@@ -527,6 +529,134 @@ fn main() -> Result<()> {
                     .map(|dir| adb::configure_rootless_play_permissions(&assets::adb_bin_path(&dir), &target))
                     .unwrap_or_else(|e| e.to_string());
                 show_toast(&weak_c, msg);
+            });
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Power Features v1.3: Key Mapper, Auto-Updater, RethinkDNS & Aerial Views
+    // -----------------------------------------------------------------------
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_sync_all_apps(move || {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            show_toast(&weak, "Checking sideloaded apps for updates...");
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let Ok(dir) = assets::extract_adb_only() else {
+                    show_toast(&weak_c, "ADB extraction failed");
+                    return;
+                };
+                let w_prog = weak_c.clone();
+                let res = adb::sync_all_sideloaded_apps(
+                    &assets::adb_bin_path(&dir),
+                    &target,
+                    move |msg| show_toast(&w_prog, msg),
+                );
+                match res {
+                    Ok(m) => show_toast(&weak_c, m),
+                    Err(e) => show_toast(&weak_c, e),
+                }
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_setup_key_mapper(move || {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            show_toast(&weak, "Installing FOSS Key Mapper & configuring Jio remote...");
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let Ok(dir) = assets::extract_adb_only() else {
+                    show_toast(&weak_c, "ADB extraction failed");
+                    return;
+                };
+                let w_prog = weak_c.clone();
+                let res = adb::setup_key_mapper_on_stb(
+                    &assets::adb_bin_path(&dir),
+                    &target,
+                    move |msg| show_toast(&w_prog, msg),
+                );
+                match res {
+                    Ok(m) => {
+                        let m_c = m.clone();
+                        let _ = weak_c.upgrade_in_event_loop(move |u| u.set_shield_output(m_c.into()));
+                        show_toast(&weak_c, m);
+                    }
+                    Err(e) => show_toast(&weak_c, e),
+                }
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_setup_rethinkdns(move || {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            show_toast(&weak, "Installing RethinkDNS Local VPN AdBlock...");
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let Ok(dir) = assets::extract_adb_only() else {
+                    show_toast(&weak_c, "ADB extraction failed");
+                    return;
+                };
+                let w_prog = weak_c.clone();
+                let res = adb::setup_rethinkdns_on_stb(
+                    &assets::adb_bin_path(&dir),
+                    &target,
+                    move |msg| show_toast(&w_prog, msg),
+                );
+                match res {
+                    Ok(m) => show_toast(&weak_c, m),
+                    Err(e) => show_toast(&weak_c, e),
+                }
+            });
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_setup_aerial_views(move || {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            show_toast(&weak, "Installing 4K Aerial Views screensaver...");
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let Ok(dir) = assets::extract_adb_only() else {
+                    show_toast(&weak_c, "ADB extraction failed");
+                    return;
+                };
+                let w_prog = weak_c.clone();
+                let res = adb::setup_aerial_views_on_stb(
+                    &assets::adb_bin_path(&dir),
+                    &target,
+                    move |msg| show_toast(&w_prog, msg),
+                );
+                match res {
+                    Ok(m) => {
+                        let m_c = m.clone();
+                        let _ = weak_c.upgrade_in_event_loop(move |u| u.set_shield_output(m_c.into()));
+                        show_toast(&weak_c, m);
+                    }
+                    Err(e) => show_toast(&weak_c, e),
+                }
             });
         });
     }

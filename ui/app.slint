@@ -17,6 +17,8 @@ export struct StoreItem {
     initials: string,
     has-icon: bool,
     icon: image,
+    form_factor: string,
+    is_tv: bool,
 }
 
 component ActionButton inherits Rectangle {
@@ -310,6 +312,7 @@ export component MainWindow inherits Window {
     in-out property <bool> store-busy: false;
     in-out property <float> store-progress: 0.0;
     in-out property <string> store-status: "Curated Android TV essentials ready — search Obtainium (GitHub Releases) or Aurora / F-Droid, or paste any GitHub repo URL.";
+    in-out property <bool> store-tv-only: false;
     in-out property <[StoreItem]> store-results: [];
 
     // Installed Apps & Local Sideloader State
@@ -398,6 +401,10 @@ export component MainWindow inherits Window {
     callback debloat-user0(string);
     callback restore-user0-apps();
     callback unblock-jio-keys();
+    callback sync-all-apps();
+    callback setup-key-mapper();
+    callback setup-rethinkdns();
+    callback setup-aerial-views();
 
 
 
@@ -1349,9 +1356,8 @@ export component MainWindow inherits Window {
 
                                             for app in root.store-results : Rectangle {
                                     visible: !root.store-tv-only || app.is_tv;
-                                    height: (!root.store-tv-only || app.is_tv) ? self.preferred-height : 0px;
                                     clip: true;
-                                                height: 70px;
+                                                height: (!root.store-tv-only || app.is_tv) ? 70px : 0px;
                                                 border-radius: 8px;
                                                 background: #14171f;
                                                 border-width: 1px;
@@ -1535,6 +1541,12 @@ export component MainWindow inherits Window {
                                         label: "Restore All System Apps";
                                         variant: "success";
                                         clicked => { root.restore-user0-apps(); }
+                                    ActionButton {
+                                        horizontal-stretch: 1;
+                                        label: "Sync All Sideloaded Apps";
+                                        variant: "primary";
+                                        clicked => { root.sync-all-apps(); }
+                                    }
                                     }
                                 }
                             }
@@ -1967,7 +1979,13 @@ export component MainWindow inherits Window {
                                         ActionButton { label: "AdGuard"; variant: "success"; clicked => { root.set-private-dns("dns.adguard-dns.com"); } }
                                         ActionButton { label: "Cloudflare"; clicked => { root.set-private-dns("one.one.one.one"); } }
                                         ActionButton { label: "Google"; clicked => { root.set-private-dns("dns.google"); } }
-                                        ActionButton { label: "Turn Off"; variant: "danger"; clicked => { root.set-private-dns(""); } }
+                                        ActionButton { label: "Turn Off"; variant: "danger"; clicked => { root.set-private-dns(""); }
+                                    ActionButton {
+                                        horizontal-stretch: 1;
+                                        label: "RethinkDNS AdBlock";
+                                        variant: "primary";
+                                        clicked => { root.setup-rethinkdns(); }
+                                    } }
                                     }
                                 }
                             }
