@@ -68,7 +68,12 @@ pub fn run_hardware_recon(adb_bin: &Path, target: &str) -> HardwareReconReport {
     let security_patch = clean_prop(adb_bin, target, "ro.build.version.security_patch");
     let active_slot = clean_prop(adb_bin, target, "ro.boot.slot_suffix");
     let verified_boot_state = clean_prop(adb_bin, target, "ro.boot.verifiedbootstate");
-    let flash_locked = clean_prop(adb_bin, target, "ro.boot.flash.locked");
+    let flash_locked_raw = clean_prop(adb_bin, target, "ro.boot.flash.locked");
+    let flash_locked = if flash_locked_raw.is_empty() {
+        clean_prop(adb_bin, target, "ro.boot.vbmeta.device_state")
+    } else {
+        flash_locked_raw
+    };
     let sdknative_svc_prop = clean_prop(adb_bin, target, "init.svc.sdknativeservice");
 
     let kernel_release = adb::adb_shell(adb_bin, target, &["uname", "-r"]).trim().to_string();
@@ -87,8 +92,10 @@ pub fn run_hardware_recon(adb_bin: &Path, target: &str) -> HardwareReconReport {
     let droidlogic_jar_present =
         path_exists_via_ls(adb_bin, target, "/vendor/framework/droidlogic.jar", "droidlogic.jar");
 
-    let hw_bins = adb::adb_shell(adb_bin, target, &["ls", "/vendor/bin/hw"]);
-    let systemcontrol_hal_present = hw_bins.to_ascii_lowercase().contains("systemcontrol");
+    let sc_svc = clean_prop(adb_bin, target, "init.svc.system_control");
+    let vintf_sc = adb::adb_shell(adb_bin, target, &["grep", "systemcontrol", "/vendor/etc/vintf/manifest.xml"]);
+    let systemcontrol_hal_present = sc_svc.eq_ignore_ascii_case("running")
+        || vintf_sc.to_ascii_lowercase().contains("systemcontrol");
 
     let by_name = adb::adb_shell(adb_bin, target, &["ls", "/dev/block/by-name"]);
     let env_partition_visible = by_name.lines().any(|l| l.trim() == "env")
