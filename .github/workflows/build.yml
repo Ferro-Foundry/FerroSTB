@@ -211,6 +211,24 @@ jobs:
           git tag -f "$TAG" "${{ github.sha }}"
           git push -f origin "refs/tags/$TAG"
 
+      - name: Prune Stale Assets on Existing Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            mapfile -t EXISTING < <(gh release view "$TAG" --json assets --jq '.assets[].name')
+            for asset in "${EXISTING[@]}"; do
+              [ -z "$asset" ] && continue
+              if [ ! -f "dist/$asset" ]; then
+                echo "Deleting stale asset: $asset"
+                gh release delete-asset "$TAG" "$asset" --yes
+              fi
+            done
+          fi
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
