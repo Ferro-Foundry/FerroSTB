@@ -1348,6 +1348,9 @@ export component MainWindow inherits Window {
                                             }
 
                                             for app in root.store-results : Rectangle {
+                                    visible: !root.store-tv-only || app.is_tv;
+                                    height: (!root.store-tv-only || app.is_tv) ? self.preferred-height : 0px;
+                                    clip: true;
                                                 height: 70px;
                                                 border-radius: 8px;
                                                 background: #14171f;
@@ -1425,6 +1428,24 @@ export component MainWindow inherits Window {
                                                                         vertical-alignment: center;
                                                                     }
                                                                 }
+                                            Rectangle {
+                                                height: 18px;
+                                                border-radius: 4px;
+                                                background: app.is_tv ? #10b98122 : #f59e0b22;
+                                                border-width: 1px;
+                                                border-color: app.is_tv ? #10b98155 : #f59e0b55;
+                                                HorizontalLayout {
+                                                    padding-left: 6px;
+                                                    padding-right: 6px;
+                                                    Text {
+                                                        text: app.form_factor != "" ? app.form_factor : "Android TV";
+                                                        color: app.is_tv ? #34d399 : #fbbf24;
+                                                        font-size: 10px;
+                                                        font-weight: 700;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
                                                             }
 
                                                             Text {

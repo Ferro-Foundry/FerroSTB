@@ -900,3 +900,144 @@ pub fn save_to_downloads_folder(src_apk: &Path) -> Result<PathBuf, String> {
     fs::copy(src_apk, &dest).map_err(|e| format!("Failed copying to Downloads: {}", e))?;
     Ok(dest)
 }
+
+// ---------------------------------------------------------------------------
+// Android TV vs Mobile Form-Factor Classifier & Official Kodi Mirror Resolver
+// ---------------------------------------------------------------------------
+pub fn classify_tv_form_factor(pkg_id: &str, title: &str, summary: &str) -> (&'static str, bool) {
+    let pkg = pkg_id.trim().to_ascii_lowercase();
+    let combined = format!("{} {} {}", pkg, title.to_ascii_lowercase(), summary.to_ascii_lowercase());
+
+    // Known mobile-only packages that have dedicated Android TV counterparts
+    const MOBILE_ONLY_PKGS: &[&str] = &[
+        "com.netflix.mediaclient",
+        "com.google.android.youtube",
+        "com.google.android.apps.youtube.music",
+        "com.amazon.avod.thirdpartyclient",
+        "in.startv.hotstar",
+        "com.jio.jioplay.tv",
+        "com.graymatrix.did",
+        "com.spotify.music",
+    ];
+    if MOBILE_ONLY_PKGS.iter().any(|&m| pkg == m) {
+        return ("Phone / Touch", false);
+    }
+
+    // Known Android TV / 10-foot Leanback packages
+    const KNOWN_TV_PKGS: &[&str] = &[
+        "com.netflix.ninja",
+        "com.sbox.leanback.netflix",
+        "com.google.android.youtube.tv",
+        "com.teamsmart.videomanager.tv",
+        "org.xbmc.kodi",
+        "org.courville.nova",
+        "org.videolan.vlc",
+        "com.stremio.one",
+        "org.jellyfin.androidtv",
+        "com.plexapp.android",
+        "tv.twitch.android.app",
+        "com.amazon.amazonvideo.livingroom",
+        "in.startv.hotstar.dplus.tv",
+        "com.zee5.tv",
+        "com.sonyliv",
+        "spocky.xlauncher",
+        "com.wolf.google.lm",
+        "org.localsend.localsend_app",
+        "org.schabi.newpipe",
+        "com.aurora.store",
+        "org.fdroid.fdroid",
+        "io.github.ylimit.droidbotapp",
+    ];
+    if KNOWN_TV_PKGS.iter().any(|&tv| pkg == tv) {
+        return ("Android TV", true);
+    }
+
+    // Heuristic token match on package ID, title, and description
+    let tv_tokens = [
+        ".tv", ".leanback", ".androidtv", ".livingroom", ".stb", ".firetv", ".ninja",
+        "android tv", "leanback", "10-foot", "smart tv", "for tv", "tv edition", "set-top",
+    ];
+    if tv_tokens.iter().any(|t| combined.contains(t)) {
+        return ("Android TV", true);
+    }
+
+    ("Phone / Touch", false)
+}
+
+pub fn resolve_fallback_icon_url(pkg_id: &str, existing_url: &str) -> String {
+    let trimmed = existing_url.trim();
+    if !trimmed.is_empty() && trimmed.starts_with("http") {
+        return trimmed.to_string();
+    }
+    match pkg_id.trim() {
+        "org.xbmc.kodi" => "https://raw.githubusercontent.com/xbmc/xbmc/master/media/icon256x256.png".to_string(),
+        "com.netflix.ninja" | "com.netflix.sv1" => "https://upload.wikimedia.org/wikipedia/commons/thumb/7/75/Netflix_icon.svg/256px-Netflix_icon.svg.png".to_string(),
+        "com.teamsmart.videomanager.tv" => "https://raw.githubusercontent.com/yuliskov/SmartTube/master/smarttubetv/src/main/res/mipmap-xxxhdpi/app_icon.png".to_string(),
+        _ => String::new(),
+    }
+}
+
+/// Resolves the latest stable Android APK URL directly from mirrors.kodi.tv for `org.xbmc.kodi`.
+pub fn resolve_kodi_mirror_urls(preferred_abi: &str) -> Vec<String> {
+    let is_arm64 = preferred_abi.contains("arm64-v8a");
+    let (subpath, abi_tag) = if is_arm64 {
+        ("arm64-v8a", "arm64-v8a")
+    } else {
+        ("arm", "armeabi-v7a")
+    };
+
+    let mirrors = [
+        format!("https://mirrors.kodi.tv/releases/android/{}/", subpath),
+        format!("https://ftp.halifax.rwth-aachen.de/xbmc/releases/android/{}/", subpath),
+    ];
+
+    let mut urls = Vec::new();
+    for base in &mirrors {
+        if let Ok(resp) = reqwest::blocking::Client::builder()
+            .user_agent("FerroSTB/1.2.0")
+            .timeout(std::time::Duration::from_secs(15))
+            .build()
+            .and_then(|c| c.get(base).send())
+        {
+            if let Ok(html) = resp.text() {
+                // Find stable `kodi-<ver>-<Name>-<abi>.apk` (skip beta/rc/alpha)
+                let mut candidates: Vec<String> = Vec::new();
+                for part in html.split("href=\"") {
+                    if let Some(end) = part.find('"') {
+                        let href = &part[..end];
+                        if href.starts_with("kodi-")
+                            && href.ends_with(&format!("-{}.apk", abi_tag))
+                            && !href.contains("_rc")
+                            && !href.contains("_beta")
+                            && !href.contains("_alpha")
+                        {
+                            candidates.push(href.to_string());
+                        }
+                    }
+                }
+                candidates.sort();
+                if let Some(latest_apk) = candidates.last() {
+                    urls.push(format!("{}{}", base, latest_apk));
+                    urls.push(format!(
+                        "https://ftp.halifax.rwth-aachen.de/xbmc/releases/android/{}/{}",
+                        subpath, latest_apk
+                    ));
+                    break;
+                }
+            }
+        }
+    }
+
+    // Verified static fallback (Kodi 21.3 Omega stable)
+    if urls.is_empty() {
+        urls.push(format!(
+            "https://mirrors.kodi.tv/releases/android/{}/kodi-21.3-Omega-{}.apk",
+            subpath, abi_tag
+        ));
+        urls.push(format!(
+            "https://ftp.halifax.rwth-aachen.de/xbmc/releases/android/{}/kodi-21.3-Omega-{}.apk",
+            subpath, abi_tag
+        ));
+    }
+    urls
+}
