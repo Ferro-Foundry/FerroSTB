@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adb;
+mod scrcpy;
 mod telemetry;
 mod assets;
 mod captive;
@@ -854,6 +855,40 @@ fn main() -> Result<()> {
                     .map(|dir| adb::debloat_ram_target(&assets::adb_bin_path(&dir), &target, &g_str))
                     .unwrap_or_else(|e| e.to_string());
                 show_toast(&weak_c, msg);
+            });
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Packaged Live TV Mirroring & Pop-Out Control (scrcpy v5.0.1)
+    // -----------------------------------------------------------------------
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_launch_scrcpy(move |popout| {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first before opening Live TV Screen.");
+                return;
+            };
+            show_toast(&weak, if popout { "Preparing Pop-Out TV Screen..." } else { "Preparing Full Live TV Control..." });
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let Ok(dir) = assets::extract_adb_only() else {
+                    show_toast(&weak_c, "ADB extraction failed");
+                    return;
+                };
+                let w_prog = weak_c.clone();
+                let res = scrcpy::launch_live_tv_screen(
+                    &assets::adb_bin_path(&dir),
+                    &target,
+                    popout,
+                    move |msg| show_toast(&w_prog, msg),
+                );
+                match res {
+                    Ok(m) => show_toast(&weak_c, m),
+                    Err(e) => show_toast(&weak_c, e),
+                }
             });
         });
     }

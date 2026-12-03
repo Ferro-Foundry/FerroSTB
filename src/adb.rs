@@ -1085,7 +1085,13 @@ pub fn configure_rootless_play_permissions(adb_bin: &Path, target: &str) -> Stri
         target,
         &["cmd", "appops", "set", "com.aurora.store", "REQUEST_INSTALL_PACKAGES", "allow"],
     );
-    "Granted Aurora Store direct install permission & cleared jio_key_block (NONE).".to_string()
+    let _ = adb_shell(adb_bin, target, &["cmd", "appops", "set", "com.aurora.store", "MANAGE_EXTERNAL_STORAGE", "allow"]);
+    let _ = adb_shell(adb_bin, target, &["cmd", "appops", "set", "com.aurora.store", "SYSTEM_ALERT_WINDOW", "allow"]);
+    let _ = adb_shell(adb_bin, target, &["pm", "grant", "com.aurora.store", "android.permission.WRITE_EXTERNAL_STORAGE"]);
+    let _ = adb_shell(adb_bin, target, &["pm", "grant", "com.aurora.store", "android.permission.READ_EXTERNAL_STORAGE"]);
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "package_verifier_enable", "0"]);
+    let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "verifier_verify_adb_installs", "0"]);
+    "Granted Aurora Store install/storage permissions, disabled package verifier & cleared jio_key_block (NONE).".to_string()
 }
 
 fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {

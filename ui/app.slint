@@ -263,6 +263,105 @@ component ConnectBanner inherits Rectangle {
     }
 }
 
+
+// ---------------------------------------------------------------------------
+// CTT-Style TweakButton with 400ms Hover Preview & Click (?) Full Info Modal
+// ---------------------------------------------------------------------------
+component TweakButton inherits Rectangle {
+    in property <string> label;
+    in property <string> variant: "secondary";
+    in property <bool> enabled: true;
+    in property <string> short-desc: "";
+    in property <string> full-desc: "";
+    in property <string> adb-cmd: "";
+    callback clicked();
+    callback show-hover(string, string);
+    callback hide-hover();
+    callback open-details(string, string, string);
+
+    height: 36px;
+    border-radius: 7px;
+    border-width: 1px;
+    opacity: root.enabled ? 1.0 : 0.55;
+    background: variant == "primary" ? #6d5dfc : variant == "success" ? #0f2e24 : variant == "danger" ? #2d141c : #1a1e2e;
+    border-color: variant == "primary" ? #818cf8 : variant == "success" ? #10b98166 : variant == "danger" ? #f43f5e66 : #ffffff1a;
+
+    property <bool> is-hovered: main-ta.has-hover || help-ta.has-hover;
+    property <bool> tip-fired: false;
+
+    changed is-hovered => {
+        if (!root.is-hovered) {
+            root.tip-fired = false;
+            root.hide-hover();
+        }
+    }
+
+    Timer {
+        interval: 400ms;
+        running: root.is-hovered && !root.tip-fired && root.short-desc != "";
+        triggered => {
+            root.tip-fired = true;
+            root.show-hover(root.label, root.short-desc);
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 6px;
+        spacing: 6px;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            background: transparent;
+            main-ta := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: pointer;
+                clicked => { root.clicked(); }
+            }
+            Text {
+                text: root.label;
+                color: root.variant == "primary" ? #ffffff : root.variant == "success" ? #6ee7b7 : root.variant == "danger" ? #fda4af : #e2e8f0;
+                font-size: 12px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        // Small CTT-style (?) help badge
+        Rectangle {
+            width: 20px;
+            height: 20px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 10px;
+            background: help-ta.has-hover ? #38bdf844 : #0b0f1a88;
+            border-width: 1px;
+            border-color: help-ta.has-hover ? #38bdf8 : #94a3b855;
+
+            help-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.hide-hover();
+                    root.open-details(
+                        root.label,
+                        root.full-desc != "" ? root.full-desc : root.short-desc,
+                        root.adb-cmd
+                    );
+                }
+            }
+            Text {
+                text: "?";
+                color: help-ta.has-hover ? #38bdf8 : #94a3b8;
+                font-size: 11px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
 export component MainWindow inherits Window {
     title: "FerroSTB — Jio STB Provisioner & ADB Toolbox";
     icon: @image-url("../assets/ferrostb.svg");
@@ -397,6 +496,16 @@ export component MainWindow inherits Window {
     in-out property <bool> tele-auto-poll: false;
 
     callback refresh-telemetry();
+    // CTT-style 400ms Hover Tooltip & Full Description Modal state
+    in-out property <bool> hover-tip-visible: false;
+    in-out property <string> hover-tip-title: "";
+    in-out property <string> hover-tip-body: "";
+    in-out property <bool> detail-modal-open: false;
+    in-out property <string> detail-modal-title: "";
+    in-out property <string> detail-modal-body: "";
+    in-out property <string> detail-modal-cmd: "";
+
+    callback launch-scrcpy(bool);
     in-out property <string> tele-edid: "--";
     in-out property <string> tele-top-rss: "Click Refresh Now to inspect top resident memory consumers...";
     callback run-emmc-maintenance();
@@ -542,8 +651,8 @@ export component MainWindow inherits Window {
                 NavRow {
                     label: "Live Telemetry";
                     icon-path: "M3 13h4l3-8 4 16 3-8h4";
-                    active: root.active-tab == 5;
-                    clicked => { root.active-tab = 5; root.refresh-telemetry(); }
+                    active: root.active-tab == 6;
+                    clicked => { root.active-tab = 6; root.refresh-telemetry(); }
                 }
 
                 if root.advanced-mode : NavRow {
@@ -681,6 +790,11 @@ export component MainWindow inherits Window {
                                 padding-right: 10px;
                                 spacing: 7px;
 
+                                ActionButton {
+                                    label: "Pop-Out TV";
+                                    variant: "primary";
+                                    clicked => { root.launch-scrcpy(true); }
+                                }
                                 Rectangle {
                                     width: 7px;
                                     height: 7px;
@@ -2000,9 +2114,9 @@ export component MainWindow inherits Window {
                                     Text { text: "Adjust Android TV animation scales, trim package caches, and clear idle background tasks."; color: #9ca3af; font-size: 12px; wrap: word-wrap; }
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        ActionButton { horizontal-stretch: 1; label: "0.5x Fast"; variant: "primary"; clicked => { root.boost-perf("0.5"); } }
-                                        ActionButton { horizontal-stretch: 1; label: "0.0x Instant"; clicked => { root.boost-perf("0.0"); } }
-                                        ActionButton { horizontal-stretch: 1; label: "1.0x Stock"; clicked => { root.boost-perf("1.0"); } }
+                                        TweakButton { horizontal-stretch: 1; label: "0.5x Fast"; variant: "primary"; clicked => { root.boost-perf("0.5"); }  short-desc: "Halves Android TV UI animation duration so menus & launchers feel twice as snappy while keeping smooth transitions."; full-desc: "Sets `window_animation_scale`, `transition_animation_scale`, and `animator_duration_scale` to `0.5`, trims caches, and clears idle tasks. Recommended daily sweet spot for 2 GB RAM Amlogic STBs."; adb-cmd: "settings put global window_animation_scale 0.5; transition_animation_scale 0.5; animator_duration_scale 0.5"; show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; } hide-hover => { root.hover-tip-visible = false; } open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; } }
+                                        TweakButton { horizontal-stretch: 1; label: "0.0x Instant"; clicked => { root.boost-perf("0.0"); }  short-desc: "Disables all UI transition animations completely for instant zero-delay menu navigation."; full-desc: "Sets all three Android animation scales to `0.0`. Maximum responsiveness on older Cortex-A53 hardware; click '1.0x Stock' anytime to revert."; adb-cmd: "settings put global window_animation_scale 0.0; transition_animation_scale 0.0; animator_duration_scale 0.0"; show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; } hide-hover => { root.hover-tip-visible = false; } open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; } }
+                                        TweakButton { horizontal-stretch: 1; label: "1.0x Stock"; clicked => { root.boost-perf("1.0"); }  short-desc: "Restores factory Android TV 1.0x animation speeds."; full-desc: "Resets `window_animation_scale`, `transition_animation_scale`, and `animator_duration_scale` back to Android's default `1.0` speed."; adb-cmd: "settings put global window_animation_scale 1.0; transition_animation_scale 1.0; animator_duration_scale 1.0"; show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; } hide-hover => { root.hover-tip-visible = false; } open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; } }
                                     }
                                 }
                             }
@@ -2021,16 +2135,10 @@ export component MainWindow inherits Window {
                                     Text { text: "Block ads via DNS-over-TLS (Note: Jio STBs have no RTC battery—turn Off if cold-boot clock sync fails)."; color: #9ca3af; font-size: 12px; wrap: word-wrap; }
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        ActionButton { label: "AdGuard"; variant: "success"; clicked => { root.set-private-dns("dns.adguard-dns.com"); } }
-                                        ActionButton { label: "Cloudflare"; clicked => { root.set-private-dns("one.one.one.one"); } }
-                                        ActionButton { label: "Google"; clicked => { root.set-private-dns("dns.google"); } }
-                                        ActionButton { label: "Turn Off"; variant: "danger"; clicked => { root.set-private-dns(""); }
-                                    ActionButton {
-                                        horizontal-stretch: 1;
-                                        label: "RethinkDNS AdBlock";
-                                        variant: "primary";
-                                        clicked => { root.setup-rethinkdns(); }
-                                    } }
+                                        TweakButton { label: "AdGuard"; variant: "success"; clicked => { root.set-private-dns("dns.adguard-dns.com"); }  short-desc: "Enables AdGuard DNS-over-TLS (`dns.adguard-dns.com`) to block banner & tracker ads system-wide."; full-desc: "Configures Android Private DNS (DoT) to `dns.adguard-dns.com`. NOTE: Jio STBs lack an RTC clock battery—if a power cut resets the clock to 1970, DoT TLS can fail until NTP syncs. For cold-boot-proof AdBlock, use RethinkDNS below."; adb-cmd: "settings put global private_dns_mode hostname && private_dns_specifier dns.adguard-dns.com"; show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; } hide-hover => { root.hover-tip-visible = false; } open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; } }
+                                        TweakButton { label: "Cloudflare"; clicked => { root.set-private-dns("one.one.one.one"); }  short-desc: "Routes DNS over encrypted Cloudflare TLS (`one.one.one.one`) for fast, private lookups."; full-desc: "Sets Android Private DNS to Cloudflare 1.1.1.1 (`one.one.one.one`). Turn Off if cold-boot clock drift causes Wi-Fi 'No Internet' after a power outage."; adb-cmd: "settings put global private_dns_mode hostname && private_dns_specifier one.one.one.one"; show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; } hide-hover => { root.hover-tip-visible = false; } open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; } }
+                                        TweakButton { label: "Google"; clicked => { root.set-private-dns("dns.google"); }  short-desc: "Routes DNS over encrypted Google Public DNS (`dns.google`)."; full-desc: "Sets Android Private DNS to Google DNS-over-TLS (`dns.google`). Reliable ISP-independent DNS resolution."; adb-cmd: "settings put global private_dns_mode hostname && private_dns_specifier dns.google"; show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; } hide-hover => { root.hover-tip-visible = false; } open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; } }
+                                        TweakButton { label: "Turn Off"; variant: "danger"; clicked => { root.set-private-dns(""); }  short-desc: "Disables Android Private DNS (DoT) to restore standard ISP/router DNS—fixes cold-boot clock TLS failures."; full-desc: "Sets `private_dns_mode` to `off`. Use this immediately if your STB shows 'Connected, no internet' after a power cut resets its system clock."; adb-cmd: "settings put global private_dns_mode off"; show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; } hide-hover => { root.hover-tip-visible = false; } open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; } }
                                     }
                                 }
                             }
@@ -2104,34 +2212,85 @@ export component MainWindow inherits Window {
                                     Text { text: "Power & ADB Daemon"; color: #f3f4f6; font-size: 13.5px; font-weight: 600; }
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        ActionButton { horizontal-stretch: 1; label: "Normal Reboot"; variant: "primary"; clicked => { root.reboot-stb("normal"); } }
-                                        ActionButton { horizontal-stretch: 1; label: "Restart ADB :5555"; variant: "success"; clicked => { root.reboot-stb("tcpip"); } }
+                                        TweakButton { horizontal-stretch: 1; label: "Normal Reboot"; variant: "primary"; clicked => { root.reboot-stb("normal"); }  short-desc: "Performs a clean software reboot of the Jio STB."; full-desc: "Reboots Android TV cleanly (`adb reboot`) so settings like Android 11 App Freezer or launcher changes take effect."; adb-cmd: "adb reboot"; show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; } hide-hover => { root.hover-tip-visible = false; } open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; } }
+                                        TweakButton { horizontal-stretch: 1; label: "Restart ADB :5555"; variant: "success"; clicked => { root.reboot-stb("tcpip"); }  short-desc: "Re-binds the wireless ADB daemon on TCP port 5555."; full-desc: "Runs `adb tcpip 5555` to refresh the network ADB listener without rebooting your box."; adb-cmd: "adb tcpip 5555"; show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; } hide-hover => { root.hover-tip-visible = false; } open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; } }
                                     }
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        ActionButton { horizontal-stretch: 1; label: "Recovery Mode"; clicked => { root.reboot-stb("recovery"); } }
-                                        ActionButton { horizontal-stretch: 1; label: "Unblock Jio Keys"; clicked => { root.unblock-jio-keys(); } }
+                                        TweakButton { horizontal-stretch: 1; label: "Recovery Mode"; clicked => { root.reboot-stb("recovery"); }  short-desc: "Reboots the STB into standard Android Recovery menu (requires USB keyboard to navigate)."; full-desc: "Sends `adb reboot recovery`. Use only if you need to clear cache or factory reset; exit by selecting 'Reboot system now' or unplugging power for 5 seconds."; adb-cmd: "adb reboot recovery"; show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; } hide-hover => { root.hover-tip-visible = false; } open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; } }
+                                        TweakButton { horizontal-stretch: 1; label: "Unblock Jio Keys"; clicked => { root.unblock-jio-keys(); }  short-desc: "Clears Jio's carrier remote key hook (`jio_key_block NONE`) and grants Aurora Store install permissions."; full-desc: "Sets `jio_key_block` to `NONE`, disables captive portal nag, grants Aurora Store `REQUEST_INSTALL_PACKAGES` + `MANAGE_EXTERNAL_STORAGE`, and disables package verifier checks."; adb-cmd: "settings put secure jio_key_block NONE && cmd appops set com.aurora.store REQUEST_INSTALL_PACKAGES allow"; show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; } hide-hover => { root.hover-tip-visible = false; } open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; } }
                                     }
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        ActionButton {
+                                        TweakButton {
                                             horizontal-stretch: 1;
                                             label: "Fix Wi-Fi Limited + Clock Sync";
                                             variant: "primary";
                                             clicked => { root.fix-wifi-and-clock(); }
-                                        }
-                                        ActionButton {
+                                         short-desc: "Clears 'Wi-Fi Limited / No Internet' badges and forces immediate NTP clock sync."; full-desc: "Disables Android's Google captive portal check (`captive_portal_mode 0`) and forces NTP time synchronization so HTTPS & streaming apps work after power cuts."; adb-cmd: "settings put global captive_portal_mode 0 && settings put global ntp_server time.google.com"; show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; } hide-hover => { root.hover-tip-visible = false; } open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; } }
+                                        TweakButton {
                                             horizontal-stretch: 1;
                                             label: "Fix 28-Min Sleep & Home Key";
                                             variant: "success";
                                             clicked => { root.fix-sleep-and-home(); }
-                                        }
+                                         short-desc: "Stops Jio's 28-minute idle standby kill and fixes Home button interception."; full-desc: "Adjusts stay-awake / standby timeouts and clears carrier Home-key blocking so your custom launcher stays active."; adb-cmd: "settings put global stay_on_while_plugged_in 3 && settings put secure jio_key_block NONE"; show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; } hide-hover => { root.hover-tip-visible = false; } open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; } }
                                     }
                                 }
                             }
                         }
                     
-                        // Storage, eMMC, Wi-Fi & RAM Maintenance (Rootless - 0% Brick Risk)
+                        // Interactive Live TV Mirroring & Pop-Out Control (scrcpy v5.0.1)
+                        Rectangle {
+                            background: #0f172a;
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: #38bdf844;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 8px;
+                                Text {
+                                    text: "Live TV Screen & Pop-Out Control (scrcpy v5.0.1)";
+                                    color: #38bdf8;
+                                    font-size: 13.5px;
+                                    font-weight: 700;
+                                }
+                                Text {
+                                    text: "Mirror and operate your Jio STB live with PC mouse & keyboard. Pop-Out keeps the TV floating on top while you tweak settings, install apps, or operate touch-only UIs like RethinkDNS & Aurora Store.";
+                                    color: #cbd5e1;
+                                    font-size: 11.5px;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    TweakButton {
+                                        horizontal-stretch: 1;
+                                        label: "Pop-Out TV Screen (Always-on-Top)";
+                                        variant: "primary";
+                                        short-desc: "Opens a floating 560px Always-on-Top live TV window so you can watch the STB while applying tweaks or installing apps.";
+                                        full-desc: "Launches official scrcpy v5.0.1 in a compact floating Always-on-Top window over your desktop. Click anywhere with your PC mouse (essential for touch-only UIs like RethinkDNS and Aurora Store), right-click for Back, middle-click for Home, and type directly with your PC keyboard while keeping FerroSTB open beside it.";
+                                        adb-cmd: "scrcpy -s <STB_IP> --always-on-top --window-width 560 --max-size 1280 --video-bit-rate 4M --no-audio";
+                                        clicked => { root.launch-scrcpy(true); }
+                                        show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; }
+                                        hide-hover => { root.hover-tip-visible = false; }
+                                        open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; }
+                                    }
+                                    TweakButton {
+                                        horizontal-stretch: 1;
+                                        label: "Full Interactive TV Control";
+                                        variant: "success";
+                                        short-desc: "Opens a full-resolution interactive scrcpy TV window with mouse, clipboard sync & physical keyboard input.";
+                                        full-desc: "Launches official scrcpy v5.0.1 at full 1080p resolution over your active Wi-Fi ADB session. Ideal for signing into apps, configuring RethinkDNS blocklists, or setting up Key Mapper with your PC mouse and keyboard.";
+                                        adb-cmd: "scrcpy -s <STB_IP> --max-size 1920 --video-bit-rate 8M --no-audio";
+                                        clicked => { root.launch-scrcpy(false); }
+                                        show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; }
+                                        hide-hover => { root.hover-tip-visible = false; }
+                                        open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Storage, eMMC, Wi-Fi & RAM Maintenance (CTT-Style (?) Hover + Details)
                         Rectangle {
                             background: #131622;
                             border-radius: 10px;
@@ -2147,30 +2306,129 @@ export component MainWindow inherits Window {
                                     font-weight: 700;
                                 }
                                 Text {
-                                    text: "Purge streaming caches & run eMMC fstrim, ART-optimize sideloaded apps, cut Wi-Fi sleep/log noise, tune D-Pad speed, or reclaim ~260 MB RAM safely without unlocking.";
+                                    text: "Hover any option for 400ms to preview what it does, or click (?) for the full explanation & exact ADB command.";
                                     color: #9ca3af;
                                     font-size: 11.5px;
                                     wrap: word-wrap;
                                 }
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    ActionButton { horizontal-stretch: 1; label: "Trim eMMC & Purge Caches"; variant: "primary"; clicked => { root.run-emmc-maintenance(); } }
-                                    ActionButton { horizontal-stretch: 1; label: "Optimize 3rd-Party Apps (ART)"; clicked => { root.optimize-apps-art(); } }
-                                    ActionButton { horizontal-stretch: 1; label: "Zero-Sleep Wi-Fi & Log Cut"; clicked => { root.apply-wifi-log-boost(); } }
+                                    TweakButton {
+                                        horizontal-stretch: 1; label: "Trim eMMC & Purge Caches"; variant: "primary";
+                                        short-desc: "Clears streaming/app caches and runs NAND fstrim to restore budget eMMC write speeds.";
+                                        full-desc: "Always-on STBs often skip Android's idle storage maintenance window, causing eMMC flash to slow down from HLS/DASH video chunks. This purges temporary app caches safely (without deleting logins) and triggers `sm fstrim` to reclaim NAND flash blocks. 0% brick risk.";
+                                        adb-cmd: "pm trim-caches 4096G && sm fstrim";
+                                        clicked => { root.run-emmc-maintenance(); }
+                                        show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; }
+                                        hide-hover => { root.hover-tip-visible = false; }
+                                        open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; }
+                                    }
+                                    TweakButton {
+                                        horizontal-stretch: 1; label: "Optimize 3rd-Party Apps (ART)";
+                                        short-desc: "Compiles hot code paths (speed-profile) for sideloaded apps so SmartTube, Kodi & launchers open faster.";
+                                        full-desc: "Sideloaded apps stay in slow JIT/verify mode when idle dexopt doesn't run. This runs Android's ART `speed-profile` compiler strictly on 3rd-party packages (`pm list packages -3`) so apps launch noticeably faster without bloating your 8 GB eMMC partition.";
+                                        adb-cmd: "cmd package compile -m speed-profile <3rd-party-pkg>";
+                                        clicked => { root.optimize-apps-art(); }
+                                        show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; }
+                                        hide-hover => { root.hover-tip-visible = false; }
+                                        open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; }
+                                    }
+                                    TweakButton {
+                                        horizontal-stretch: 1; label: "Zero-Sleep Wi-Fi & Log Cut";
+                                        short-desc: "Keeps Wi-Fi awake on AC power, disables background Wi-Fi/BLE location scans & caps crash-log disk churn.";
+                                        full-desc: "Sets `wifi_sleep_policy 2` (Never sleep), turns off constant background Wi-Fi & Bluetooth Low Energy scanning, disables AOSP activity-start logging, and caps Dropbox crash logs to 1 file—reducing Cortex-A53 wakeups and unnecessary eMMC writes.";
+                                        adb-cmd: "settings put global wifi_sleep_policy 2; wifi_scan_always_enabled 0; ble_scan_always_enabled 0; dropbox_max_files 1";
+                                        clicked => { root.apply-wifi-log-boost(); }
+                                        show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; }
+                                        hide-hover => { root.hover-tip-visible = false; }
+                                        open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; }
+                                    }
                                 }
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    ActionButton { horizontal-stretch: 1; label: "4K RAM Flush"; variant: "success"; clicked => { root.flush-ram-4k(); } }
-                                    ActionButton { horizontal-stretch: 1; label: "Snappy D-Pad (300ms)"; clicked => { root.set-dpad-speed(300); } }
-                                    ActionButton { horizontal-stretch: 1; label: "Stock D-Pad (500ms)"; clicked => { root.set-dpad-speed(500); } }
-                                    ActionButton { horizontal-stretch: 1; label: "App Freezer ON (A11)"; clicked => { root.set-app-freezer(true); } }
+                                    TweakButton {
+                                        horizontal-stretch: 1; label: "4K RAM Flush"; variant: "success";
+                                        short-desc: "Immediately clears idle cached background apps (`am kill-all`) before playing heavy 4K streams.";
+                                        full-desc: "Frees up maximum RAM on 2 GB Jio STBs by terminating cached background processes without touching your active app, Bluetooth remote daemon, or Wi-Fi ADB session.";
+                                        adb-cmd: "am kill-all";
+                                        clicked => { root.flush-ram-4k(); }
+                                        show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; }
+                                        hide-hover => { root.hover-tip-visible = false; }
+                                        open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; }
+                                    }
+                                    TweakButton {
+                                        horizontal-stretch: 1; label: "Snappy D-Pad (300ms)";
+                                        short-desc: "Shortens remote long-press delay from 500ms to 300ms for faster context menus & hold actions.";
+                                        full-desc: "Reduces Android's `long_press_timeout` from the sluggish 500ms default to a crisp 300ms (safe enough to avoid accidental long-presses on Bluetooth remotes). Click 'Stock D-Pad (500ms)' anytime to revert.";
+                                        adb-cmd: "settings put secure long_press_timeout 300";
+                                        clicked => { root.set-dpad-speed(300); }
+                                        show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; }
+                                        hide-hover => { root.hover-tip-visible = false; }
+                                        open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; }
+                                    }
+                                    TweakButton {
+                                        horizontal-stretch: 1; label: "Stock D-Pad (500ms)";
+                                        short-desc: "Restores Android's default 500ms remote long-press delay.";
+                                        full-desc: "Resets `long_press_timeout` back to the factory 500ms Android TV default if 300ms feels too sensitive for your remote.";
+                                        adb-cmd: "settings put secure long_press_timeout 500";
+                                        clicked => { root.set-dpad-speed(500); }
+                                        show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; }
+                                        hide-hover => { root.hover-tip-visible = false; }
+                                        open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; }
+                                    }
+                                    TweakButton {
+                                        horizontal-stretch: 1; label: "App Freezer ON (A11)";
+                                        short-desc: "Enables Android 11's native cgroup Cached Apps Freezer (freezes background CPU usage after reboot).";
+                                        full-desc: "Turns on Android 11's built-in `cached_apps_freezer`, which suspends CPU execution for cached background apps while keeping them warm in RAM—lowering SoC temperatures and background jitter. Takes effect after a normal reboot.";
+                                        adb-cmd: "settings put global cached_apps_freezer enabled";
+                                        clicked => { root.set-app-freezer(true); }
+                                        show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; }
+                                        hide-hover => { root.hover-tip-visible = false; }
+                                        open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; }
+                                    }
                                 }
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    ActionButton { horizontal-stretch: 1; label: "Cap Cached Apps (4)"; clicked => { root.set-cached-cap(true); } }
-                                    ActionButton { horizontal-stretch: 1; label: "Stock Cache Limit"; clicked => { root.set-cached-cap(false); } }
-                                    ActionButton { horizontal-stretch: 1; label: "Debloat Clock/Calendar"; clicked => { root.debloat-ram-group("clock_cal"); } }
-                                    ActionButton { horizontal-stretch: 1; label: "Remove Preinstalled Netflix"; clicked => { root.debloat-ram-group("netflix"); } }
+                                    TweakButton {
+                                        horizontal-stretch: 1; label: "Cap Cached Apps (4)";
+                                        short-desc: "Limits background cached apps to 4 so 2 GB RAM stays free while keeping your custom launcher warm.";
+                                        full-desc: "Sets `max_cached_processes=4` in `activity_manager_constants`. Unlike capping at 2 (which kills Projectivy Launcher on exit), 4 keeps your launcher and recent app ready while stopping RAM bloat. Click 'Stock Cache Limit' to revert.";
+                                        adb-cmd: "settings put global activity_manager_constants max_cached_processes=4";
+                                        clicked => { root.set-cached-cap(true); }
+                                        show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; }
+                                        hide-hover => { root.hover-tip-visible = false; }
+                                        open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; }
+                                    }
+                                    TweakButton {
+                                        horizontal-stretch: 1; label: "Stock Cache Limit";
+                                        short-desc: "Deletes custom cached process cap and restores factory Android RAM management.";
+                                        full-desc: "Removes the `activity_manager_constants` override so Android TV returns to its default background process limit.";
+                                        adb-cmd: "settings delete global activity_manager_constants";
+                                        clicked => { root.set-cached-cap(false); }
+                                        show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; }
+                                        hide-hover => { root.hover-tip-visible = false; }
+                                        open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; }
+                                    }
+                                    TweakButton {
+                                        horizontal-stretch: 1; label: "Debloat Clock/Calendar";
+                                        short-desc: "Unbinds unused DeskClock & Calendar providers for user 0 (~120 MB RAM freed, 100% reversible).";
+                                        full-desc: "Uses rootless `pm uninstall -k --user 0` to stop `com.android.deskclock` (~60 MB RSS) and `com.android.providers.calendar` (~59 MB RSS) from running on your TV box. Does not touch `/system` and is reversible via Installed Apps -> Restore All System Apps.";
+                                        adb-cmd: "pm uninstall -k --user 0 com.android.deskclock && pm uninstall -k --user 0 com.android.providers.calendar";
+                                        clicked => { root.debloat-ram-group("clock_cal"); }
+                                        show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; }
+                                        hide-hover => { root.hover-tip-visible = false; }
+                                        open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; }
+                                    }
+                                    TweakButton {
+                                        horizontal-stretch: 1; label: "Remove Preinstalled Netflix";
+                                        short-desc: "Opt-in: unbinds preinstalled Netflix & partner token daemons (~140 MB RAM freed). Skip if you use Netflix!";
+                                        full-desc: "OPT-IN ONLY: Removes `com.netflix.ninja` (~79 MB) and `com.netflix.partnertoken` (~61 MB) for user 0. WARNING: Only use this if you do NOT watch Netflix on this STB—removing `partnertoken` disables Netflix DRM auth until restored via `cmd package install-existing`.";
+                                        adb-cmd: "pm uninstall -k --user 0 com.netflix.ninja && pm uninstall -k --user 0 com.netflix.partnertoken";
+                                        clicked => { root.debloat-ram-group("netflix"); }
+                                        show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; }
+                                        hide-hover => { root.hover-tip-visible = false; }
+                                        open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; }
+                                    }
                                 }
                             }
                         }
@@ -2191,18 +2449,63 @@ export component MainWindow inherits Window {
                                     font-weight: 700;
                                 }
                                 Text {
-                                    text: "Control the STB with your TV remote via HDMI-CEC, switch between Auto / Stereo PCM / Surround Passthrough, or deploy RethinkDNS local VPN AdBlock (immune to 1970 cold-boot clock drift).";
+                                    text: "Control the STB with your TV remote via HDMI-CEC, configure Dolby/DTS passthrough, or deploy RethinkDNS (use Pop-Out TV Screen with your PC mouse to tap Start in RethinkDNS easily).";
                                     color: #9ca3af;
                                     font-size: 11.5px;
                                     wrap: word-wrap;
                                 }
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    ActionButton { horizontal-stretch: 1; label: "Enable HDMI-CEC"; variant: "primary"; clicked => { root.enable-hdmi-cec(); } }
-                                    ActionButton { horizontal-stretch: 1; label: "Audio: Auto"; clicked => { root.set-audio-mode("auto"); } }
-                                    ActionButton { horizontal-stretch: 1; label: "Audio: Stereo PCM"; clicked => { root.set-audio-mode("stereo"); } }
-                                    ActionButton { horizontal-stretch: 1; label: "Audio: Surround"; clicked => { root.set-audio-mode("surround"); } }
-                                    ActionButton { horizontal-stretch: 1; label: "RethinkDNS AdBlock"; variant: "success"; clicked => { root.setup-rethinkdns(); } }
+                                    TweakButton {
+                                        horizontal-stretch: 1; label: "Enable HDMI-CEC"; variant: "primary";
+                                        short-desc: "Turns on HDMI-CEC One-Touch Play, Auto Power Sync & TV Remote pass-through.";
+                                        full-desc: "Enables `hdmi_control_enabled`, `hdmi_control_auto_wakeup_enabled`, and `hdmi_control_auto_device_off_enabled` so your regular TV remote can navigate the Jio STB and power both devices on/off together.";
+                                        adb-cmd: "settings put global hdmi_control_enabled 1; auto_wakeup 1; auto_device_off 1";
+                                        clicked => { root.enable-hdmi-cec(); }
+                                        show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; }
+                                        hide-hover => { root.hover-tip-visible = false; }
+                                        open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; }
+                                    }
+                                    TweakButton {
+                                        horizontal-stretch: 1; label: "Audio: Auto";
+                                        short-desc: "Sets Android TV audio to Auto (mode=0), negotiating capabilities over HDMI EDID.";
+                                        full-desc: "Restores `encoded_surround_output` to `0` (Auto) so the Jio STB picks PCM or surround automatically based on what your TV or receiver reports via HDMI EDID.";
+                                        adb-cmd: "settings put global encoded_surround_output 0";
+                                        clicked => { root.set-audio-mode("auto"); }
+                                        show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; }
+                                        hide-hover => { root.hover-tip-visible = false; }
+                                        open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; }
+                                    }
+                                    TweakButton {
+                                        horizontal-stretch: 1; label: "Audio: Stereo PCM";
+                                        short-desc: "Forces Stereo PCM (mode=1) to fix silent audio or crackling on older 2011-2016 TV panels.";
+                                        full-desc: "Sets `encoded_surround_output=1` (Never passthrough), forcing Android to decode Dolby/DTS into universal Stereo PCM. Best fix if Kodi, Stremio, or OTT apps have video with no sound on older TVs.";
+                                        adb-cmd: "settings put global encoded_surround_output 1";
+                                        clicked => { root.set-audio-mode("stereo"); }
+                                        show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; }
+                                        hide-hover => { root.hover-tip-visible = false; }
+                                        open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; }
+                                    }
+                                    TweakButton {
+                                        horizontal-stretch: 1; label: "Audio: Surround";
+                                        short-desc: "Enables Manual Surround Passthrough (mode=3) for Dolby Digital, DD+, DTS, TrueHD & Atmos soundbars.";
+                                        full-desc: "Sets `encoded_surround_output=3` (Manual) and unlocks encoded bitstream formats `5,6,7,8,14,17,18` (AC3, EAC3, DTS, DTS-HD, TrueHD, Dolby Atmos) for AV receivers and soundbars connected over HDMI ARC/eARC.";
+                                        adb-cmd: "settings put global encoded_surround_output 3 && encoded_surround_output_enabled_formats 5,6,7,8,14,17,18";
+                                        clicked => { root.set-audio-mode("surround"); }
+                                        show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; }
+                                        hide-hover => { root.hover-tip-visible = false; }
+                                        open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; }
+                                    }
+                                    TweakButton {
+                                        horizontal-stretch: 1; label: "RethinkDNS AdBlock"; variant: "success";
+                                        short-desc: "Installs RethinkDNS local VPN AdBlock + WireGuard (use Pop-Out TV Screen with your PC mouse to tap Start).";
+                                        full-desc: "Installs open-source RethinkDNS (`com.celzero.bravedns`) and grants `ACTIVATE_VPN` + `APP_AUTO_START`. Unlike Private DNS (DoT), a local VPN filter never breaks internet after a power cut resets the STB clock to 1970. Because RethinkDNS is a touch-first app, click 'Pop-Out TV Screen' above to operate it effortlessly with your PC mouse.";
+                                        adb-cmd: "install RethinkDNS && cmd appops set com.celzero.bravedns ACTIVATE_VPN allow";
+                                        clicked => { root.setup-rethinkdns(); }
+                                        show-hover(t, b) => { root.hover-tip-title = t; root.hover-tip-body = b; root.hover-tip-visible = true; }
+                                        hide-hover => { root.hover-tip-visible = false; }
+                                        open-details(t, b, c) => { root.detail-modal-title = t; root.detail-modal-body = b; root.detail-modal-cmd = c; root.detail-modal-open = true; }
+                                    }
                                 }
                             }
                         }
@@ -2306,38 +2609,159 @@ export component MainWindow inherits Window {
 
     // Floating Toast Notification
     if root.toast-visible : Rectangle {
-        x: parent.width - self.width - 20px;
-        y: parent.height - self.height - 20px;
-        width: 560px;
-        
+        x: parent.width - self.width - 18px;
+        y: parent.height - self.height - 18px;
+        width: 520px;
+        height: max(50px, toast-layout.preferred-height);
+        background: #141927f2;
         border-radius: 10px;
-        background: #181b24;
         border-width: 1px;
-        border-color: #383e52;
+        border-color: #38bdf866;
         drop-shadow-blur: 18px;
-        drop-shadow-color: #00000088;
-        drop-shadow-offset-y: 6px;
+        drop-shadow-color: #00000099;
 
-        HorizontalLayout {
-            padding-left: 14px;
-            padding-right: 8px;
-            spacing: 8px;
+        toast-layout := HorizontalLayout {
+            padding: 12px;
+            spacing: 12px;
             alignment: space-between;
-
             Text {
-                text: root.toast-message;
-                color: #f9fafb;
-                font-size: 12px;
-                font-weight: 500;
-                vertical-alignment: center;
-                wrap: word-wrap;
                 horizontal-stretch: 1;
+                text: root.toast-message;
+                color: #f1f5f9;
+                font-size: 12px;
+                wrap: word-wrap;
+                vertical-alignment: center;
             }
-
             ActionButton {
                 label: "Dismiss";
-                compact: true;
-                clicked => { root.dismiss-toast(); }
+                clicked => { root.toast-visible = false; }
+            }
+        }
+    }
+
+    // CTT-Style 400ms Hover Tooltip Floating Card
+    if root.hover-tip-visible && !root.detail-modal-open : Rectangle {
+        x: 240px;
+        y: parent.height - self.height - 20px;
+        width: 540px;
+        height: max(62px, tip-layout.preferred-height);
+        background: #0b1120f5;
+        border-radius: 9px;
+        border-width: 1px;
+        border-color: #38bdf899;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: #000000aa;
+
+        tip-layout := VerticalLayout {
+            padding: 12px;
+            spacing: 4px;
+            Text {
+                text: root.hover-tip-title + "  —  (click ? for full details)";
+                color: #38bdf8;
+                font-size: 12.5px;
+                font-weight: 700;
+            }
+            Text {
+                text: root.hover-tip-body;
+                color: #e2e8f0;
+                font-size: 11.5px;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    // CTT-Style Full Tweak Description Modal (opened by clicking ?)
+    if root.detail-modal-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        background: #05070ecc;
+
+        TouchArea {
+            clicked => { root.detail-modal-open = false; }
+        }
+
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 580px;
+            height: max(220px, detail-box.preferred-height);
+            background: #111625;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: #38bdf866;
+            drop-shadow-blur: 28px;
+            drop-shadow-color: #000000cc;
+
+            TouchArea {}
+
+            detail-box := VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: root.detail-modal-title;
+                        color: #38bdf8;
+                        font-size: 15px;
+                        font-weight: 700;
+                    }
+                    Rectangle {
+                        height: 22px;
+                        border-radius: 5px;
+                        background: #10b98122;
+                        border-width: 1px;
+                        border-color: #10b98166;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            Text {
+                                text: "0% Brick Risk • Rootless ADB";
+                                color: #34d399;
+                                font-size: 10.5px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+                Text {
+                    text: root.detail-modal-body;
+                    color: #e2e8f0;
+                    font-size: 12.5px;
+                    wrap: word-wrap;
+                }
+                if root.detail-modal-cmd != "" : Rectangle {
+                    background: #080b12;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: #ffffff18;
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 4px;
+                        Text {
+                            text: "ADB Command Executed:";
+                            color: #94a3b8;
+                            font-size: 10.5px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: root.detail-modal-cmd;
+                            color: #a5f3fc;
+                            font-size: 11.5px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    ActionButton {
+                        label: "Close";
+                        variant: "primary";
+                        clicked => { root.detail-modal-open = false; }
+                    }
+                }
             }
         }
     }
