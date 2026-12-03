@@ -212,9 +212,9 @@ pub fn launch_live_tv_screen<F: Fn(&str)>(
     stop_previous_session();
 
     on_progress(if popout {
-        "Launching Pop-Out TV (H.264 1080p60 @ 12M)..."
+        "Launching Smooth Pop-Out TV (720p60 @ 4M Wi-Fi)..."
     } else {
-        "Launching Full TV Control (H.264 1080p60 @ 16M)..."
+        "Launching Smooth Full TV Control (1080p60 @ 6M Wi-Fi)..."
     });
 
     let work_dir = scrcpy_bin.parent().unwrap_or_else(|| Path::new("."));
@@ -228,9 +228,8 @@ pub fn launch_live_tv_screen<F: Fn(&str)>(
             "--no-mouse-hover",
             "--no-cleanup",
             "--video-codec=h264",
-            "--max-size=1920",
+            "--video-buffer=0",
             "--max-fps=60",
-            "--video-codec-options=i-frame-interval=1",
         ]);
 
     if popout {
@@ -240,13 +239,15 @@ pub fn launch_live_tv_screen<F: Fn(&str)>(
             "FerroSTB Live TV (Pop-Out)",
             "--window-width",
             "680",
-            "--video-bit-rate=12M",
+            "--max-size=1280",
+            "--video-bit-rate=4M",
         ]);
     } else {
         cmd.args([
             "--window-title",
             "FerroSTB Live TV Control",
-            "--video-bit-rate=16M",
+            "--max-size=1920",
+            "--video-bit-rate=6M",
         ]);
     }
 
@@ -269,8 +270,8 @@ pub fn launch_live_tv_screen<F: Fn(&str)>(
     }
 
     Ok(if popout {
-        "Pop-Out TV active (H.264 1080p60 @ 12M). Alt+F=Fullscreen, Right-Click=Back, Middle-Click=Home.".to_string()
+        "Pop-Out TV active (Smooth 720p60 @ 4M, zero buffer). Alt+F=Fullscreen, Right-Click=Back, Middle-Click=Home.".to_string()
     } else {
-        "Full TV Control active (H.264 1080p60 @ 16M). Alt+F=Fullscreen, Right-Click=Back, Middle-Click=Home.".to_string()
+        "Full TV Control active (Smooth 1080p60 @ 6M, zero buffer). Alt+F=Fullscreen, Right-Click=Back, Middle-Click=Home.".to_string()
     })
 }

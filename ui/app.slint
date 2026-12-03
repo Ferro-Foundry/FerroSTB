@@ -2238,6 +2238,10 @@ Rectangle {
                                         ActionButton { label: "Settings"; compact: true; clicked => { root.remote-action("settings", ""); } }
                                         ActionButton { label: "Dev Options"; compact: true; clicked => { root.remote-action("dev_options", ""); } }
                                         ActionButton { label: "Home Key"; compact: true; clicked => { root.remote-action("home", ""); } }
+                                        
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
                                         ActionButton { label: "Back Key"; compact: true; clicked => { root.remote-action("back", ""); } }
                                         ActionButton { label: "Capture Screen"; variant: "primary"; compact: true; clicked => { root.capture-screenshot(); } }
                                 ActionButton { label: "Folder"; clicked => { root.open-screenshots-dir(); } }
