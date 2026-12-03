@@ -893,6 +893,36 @@ fn main() -> Result<()> {
         });
     }
 
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_fix_aurora_shevery(move || {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            show_toast(&weak, "Fixing Aurora Store background permissions & starting Shevery...");
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let Ok(dir) = assets::extract_adb_only() else {
+                    show_toast(&weak_c, "ADB extraction failed");
+                    return;
+                };
+                let w_prog = weak_c.clone();
+                let res = adb::setup_and_start_shevery_for_aurora(
+                    &assets::adb_bin_path(&dir),
+                    &target,
+                    &move |msg| show_toast(&w_prog, msg),
+                );
+                match res {
+                    Ok(m) => show_toast(&weak_c, m),
+                    Err(e) => show_toast(&weak_c, e),
+                }
+            });
+        });
+    }
+
     // Start / Stop Provisioning
     {
         let rt_c = rt.clone();

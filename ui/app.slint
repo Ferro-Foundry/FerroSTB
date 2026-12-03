@@ -519,6 +519,7 @@ export component MainWindow inherits Window {
     callback set-cached-cap(bool);
     callback debloat-ram-group(string);
     callback install-play-bundle();
+    callback fix-aurora-shevery();
     callback debloat-user0(string);
     callback restore-user0-apps();
     callback unblock-jio-keys();
@@ -574,7 +575,7 @@ export component MainWindow inherits Window {
                             font-weight: 700;
                         }
                         Text {
-                            text: "v1.1.0 · Native Suite";
+                            text: "v1.2.0 · Native Suite";
                             color: #6b7280;
                             font-size: 11px;
                         }
@@ -1397,10 +1398,18 @@ Rectangle {
                                         wrap: word-wrap;
                                     }
                                 }
-                                ActionButton {
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    ActionButton {
                                     label: "Install Play + microG";
                                     variant: "primary";
                                     clicked => { root.install-play-bundle(); }
+                                }
+                                    ActionButton {
+                                        label: "Fix Aurora + Start Shevery";
+                                        variant: "success";
+                                        clicked => { root.fix-aurora-shevery(); }
+                                    }
                                 }
                             }
                         }

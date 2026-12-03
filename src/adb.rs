@@ -1078,20 +1078,56 @@ pub fn restore_user0_system_apps(adb_bin: &Path, target: &str) -> String {
 /// Unblocks carrier remote key hooks (`jio_key_block NONE`) and grants Aurora Store
 /// persistent direct APK installation (`REQUEST_INSTALL_PACKAGES allow`).
 pub fn configure_rootless_play_permissions(adb_bin: &Path, target: &str) -> String {
+    // Unblock carrier remote hooks & disable captive portal / APK verification stalls
     let _ = adb_shell(adb_bin, target, &["settings", "put", "secure", "jio_key_block", "NONE"]);
     let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "captive_portal_mode", "0"]);
-    let _ = adb_shell(
-        adb_bin,
-        target,
-        &["cmd", "appops", "set", "com.aurora.store", "REQUEST_INSTALL_PACKAGES", "allow"],
-    );
-    let _ = adb_shell(adb_bin, target, &["cmd", "appops", "set", "com.aurora.store", "MANAGE_EXTERNAL_STORAGE", "allow"]);
-    let _ = adb_shell(adb_bin, target, &["cmd", "appops", "set", "com.aurora.store", "SYSTEM_ALERT_WINDOW", "allow"]);
-    let _ = adb_shell(adb_bin, target, &["pm", "grant", "com.aurora.store", "android.permission.WRITE_EXTERNAL_STORAGE"]);
-    let _ = adb_shell(adb_bin, target, &["pm", "grant", "com.aurora.store", "android.permission.READ_EXTERNAL_STORAGE"]);
     let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "package_verifier_enable", "0"]);
     let _ = adb_shell(adb_bin, target, &["settings", "put", "global", "verifier_verify_adb_installs", "0"]);
-    "Granted Aurora Store install/storage permissions, disabled package verifier & cleared jio_key_block (NONE).".to_string()
+
+    // Ensure stock Android PackageInstaller is enabled (not frozen)
+    let _ = adb_shell(adb_bin, target, &["pm", "enable", "com.android.packageinstaller"]);
+    let _ = adb_shell(adb_bin, target, &["pm", "enable", "com.google.android.packageinstaller"]);
+
+    // Grant Aurora Store full install, storage & background execution permissions (prevents stuck installs)
+    for op in [
+        "REQUEST_INSTALL_PACKAGES",
+        "MANAGE_EXTERNAL_STORAGE",
+        "SYSTEM_ALERT_WINDOW",
+        "RUN_IN_BACKGROUND",
+        "RUN_ANY_IN_BACKGROUND",
+        "WAKE_LOCK",
+        "APP_AUTO_START",
+    ] {
+        let _ = adb_shell(adb_bin, target, &["cmd", "appops", "set", "com.aurora.store", op, "allow"]);
+    }
+    let _ = adb_shell(adb_bin, target, &["pm", "grant", "com.aurora.store", "android.permission.WRITE_EXTERNAL_STORAGE"]);
+    let _ = adb_shell(adb_bin, target, &["pm", "grant", "com.aurora.store", "android.permission.READ_EXTERNAL_STORAGE"]);
+    let _ = adb_shell(adb_bin, target, &["dumpsys", "deviceidle", "whitelist", "+com.aurora.store"]);
+    let _ = adb_shell(adb_bin, target, &["am", "set-standby-bucket", "com.aurora.store", "active"]);
+
+    // Grant Shevery (com.hamondev.shevery) boot auto-start, Watchdog & privileged manager permissions
+    let _ = adb_shell(adb_bin, target, &["pm", "grant", "com.hamondev.shevery", "android.permission.WRITE_SECURE_SETTINGS"]);
+    for op in [
+        "PACKAGE_USAGE_STATS",
+        "SYSTEM_ALERT_WINDOW",
+        "RUN_IN_BACKGROUND",
+        "RUN_ANY_IN_BACKGROUND",
+        "WAKE_LOCK",
+        "APP_AUTO_START",
+    ] {
+        let _ = adb_shell(adb_bin, target, &["cmd", "appops", "set", "com.hamondev.shevery", op, "allow"]);
+    }
+    let _ = adb_shell(adb_bin, target, &["dumpsys", "deviceidle", "whitelist", "+com.hamondev.shevery"]);
+    let _ = adb_shell(adb_bin, target, &["am", "set-standby-bucket", "com.hamondev.shevery", "active"]);
+
+    // Keep microG services alive in background
+    for pkg in ["com.google.android.gms", "com.android.vending"] {
+        let _ = adb_shell(adb_bin, target, &["dumpsys", "deviceidle", "whitelist", &format!("+{}", pkg)]);
+        let _ = adb_shell(adb_bin, target, &["cmd", "appops", "set", pkg, "RUN_ANY_IN_BACKGROUND", "allow"]);
+        let _ = adb_shell(adb_bin, target, &["cmd", "appops", "set", pkg, "APP_AUTO_START", "allow"]);
+    }
+
+    "Granted Aurora Store & Shevery background/install/Doze permissions & cleared jio_key_block (NONE).".to_string()
 }
 
 fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
@@ -1197,12 +1233,15 @@ pub fn install_rootless_play_experience<F: Fn(&str)>(
         install_apk_from_url(adb_bin, target, &tmp_dir, "microG Companion (FakeStore)", &url, &on_progress)?;
     }
 
-    // 3. Grant persistent direct-install permission & clear carrier key hooks
-    on_progress("Configuring appops direct-install & unblocking remote keys...");
-    let perm_note = configure_rootless_play_permissions(adb_bin, target);
+    // 3. Install & start Shevery + grant full Aurora background & silent-install permissions
+    on_progress("Configuring Shevery & Aurora Store background silent-install permissions...");
+    let shevery_note = match setup_and_start_shevery_for_aurora(adb_bin, target, &on_progress) {
+        Ok(msg) => msg,
+        Err(_) => configure_rootless_play_permissions(adb_bin, target),
+    };
     Ok(format!(
-        "Installed Aurora Store + microG Play Services! {}",
-        perm_note
+        "Installed Aurora Store + microG + Shevery! {}",
+        shevery_note
     ))
 }
 
@@ -1707,4 +1746,76 @@ pub fn debloat_ram_target(adb_bin: &Path, target: &str, group: &str) -> String {
         }
     }
     format!("Unbound {}/{} {} for user 0 (reversible via Restore All System Apps).", removed, pkgs.len(), label)
+}
+
+/// Installs Shevery (`com.hamondev.shevery`, HmnDev-Tech/shevery) if absent, removes any
+/// conflicting upstream Shizuku package (`moe.shizuku.privileged.api`) to avoid provider
+/// authority collisions, grants Aurora Store + Shevery full background/Doze/boot permissions,
+/// and starts Shevery's native `libshizuku.so` ADB daemon.
+pub fn setup_and_start_shevery_for_aurora<F: Fn(&str)>(
+    adb_bin: &Path,
+    target: &str,
+    on_progress: &F,
+) -> Result<String, String> {
+    let shevery_pkg = "com.hamondev.shevery";
+    let tmp_dir = std::env::temp_dir().join("ferrostb_play_bundle");
+    let _ = std::fs::create_dir_all(&tmp_dir);
+
+    // 1. Install Shevery from HmnDev-Tech/shevery GitHub releases if not already installed
+    let existing = adb_shell(adb_bin, target, &["pm", "path", shevery_pkg]);
+    if !existing.contains("package:") {
+        // Avoid INSTALL_FAILED_CONFLICTING_PROVIDER if upstream Shizuku is installed
+        let old_shizuku = adb_shell(adb_bin, target, &["pm", "path", "moe.shizuku.privileged.api"]);
+        if old_shizuku.contains("package:") {
+            on_progress("Removing conflicting upstream Shizuku before installing Shevery...");
+            let _ = adb_shell(adb_bin, target, &["pm", "uninstall", "moe.shizuku.privileged.api"]);
+        }
+
+        on_progress("Downloading latest official Shevery (HmnDev-Tech/shevery)...");
+        let raw = fetch_bytes("https://api.github.com/repos/HmnDev-Tech/shevery/releases/latest")?;
+        let json: serde_json::Value =
+            serde_json::from_slice(&raw).map_err(|e| format!("Shevery GitHub JSON error: {}", e))?;
+        let assets = json["assets"]
+            .as_array()
+            .ok_or_else(|| "No release assets in HmnDev-Tech/shevery".to_string())?;
+        let mut release_url = None;
+        let mut fallback_url = None;
+        for a in assets {
+            let name = a["name"].as_str().unwrap_or("");
+            let dl = a["browser_download_url"].as_str().unwrap_or("");
+            let low = name.to_ascii_lowercase();
+            if !low.ends_with(".apk") || dl.is_empty() || low.contains("stub") || low.contains("stealth") {
+                continue;
+            }
+            if low.contains("release") || !low.contains("debug") {
+                release_url = Some(dl.to_string());
+                break;
+            }
+            if fallback_url.is_none() {
+                fallback_url = Some(dl.to_string());
+            }
+        }
+        let url = release_url
+            .or(fallback_url)
+            .ok_or_else(|| "Could not locate Shevery release .apk".to_string())?;
+        install_apk_from_url(adb_bin, target, &tmp_dir, "Shevery", &url, on_progress)?;
+    }
+
+    // 2. Grant Aurora Store + Shevery full background, Doze whitelist, WRITE_SECURE_SETTINGS & install permissions
+    on_progress("Granting Aurora Store & Shevery background, Doze & install permissions...");
+    let _ = configure_rootless_play_permissions(adb_bin, target);
+
+    // 3. Start Shevery's native starter over ADB (`libshizuku.so` inside com.hamondev.shevery, with start.sh fallback)
+    on_progress("Starting Shevery ADB daemon for silent background Aurora installs...");
+    let start_cmd = "p=$(pm path com.hamondev.shevery | head -n 1); p=${p#package:}; d=$(dirname \"$p\"); b=$(ls \"$d\"/lib/*/libshizuku.so 2>/dev/null | head -n 1); if [ -n \"$b\" ]; then \"$b\"; elif [ -f /sdcard/Android/data/com.hamondev.shevery/start.sh ]; then sh /sdcard/Android/data/com.hamondev.shevery/start.sh; else echo SHEVERY_STARTER_NOT_FOUND; fi";
+    let start_out = adb_shell(adb_bin, target, &["sh", "-c", start_cmd]);
+
+    // 4. Restart Aurora Store cleanly so it picks up the background permissions & live Shevery binder
+    let _ = adb_shell(adb_bin, target, &["am", "force-stop", "com.aurora.store"]);
+
+    if start_out.contains("SHEVERY_STARTER_NOT_FOUND") {
+        return Err("Shevery is installed, but its starter binary was not found. Open Shevery once on TV then click Fix Aurora + Start Shevery again.".to_string());
+    }
+
+    Ok("Shevery daemon started & Aurora Store background permissions granted! Tip: in Shevery Settings enable 'Compatibility Stubs' so Aurora detects 'Shizuku Installer' cleanly.".to_string())
 }
