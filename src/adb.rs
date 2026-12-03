@@ -1819,3 +1819,72 @@ pub fn setup_and_start_shevery_for_aurora<F: Fn(&str)>(
 
     Ok("Shevery daemon started & Aurora Store background permissions granted! Tip: in Shevery Settings enable 'Compatibility Stubs' so Aurora detects 'Shizuku Installer' cleanly.".to_string())
 }
+
+/// Scans Aurora Store's on-device download directories and installs any downloaded APK or
+/// split-APK bundle directly via Android's `pm install-create/write/commit` over ADB.
+/// Bypassing JioOS's hanging PackageInstaller UI also surfaces exact errors like
+/// `INSTALL_FAILED_UPDATE_INCOMPATIBLE` (e.g. OEM-signed preinstalled Netflix or Chromecast).
+pub fn install_aurora_downloads_via_adb<F: Fn(&str)>(
+    adb_bin: &Path,
+    target: &str,
+    on_progress: &F,
+) -> Result<String, String> {
+    on_progress("Scanning Aurora Store downloads folder on Jio STB...");
+    let find_cmd = r#"for d in /sdcard/Android/data/com.aurora.store/files/Downloads /sdcard/Download/Aurora /sdcard/Download; do [ -d "$d" ] && find "$d" -maxdepth 4 -type f -name '*.apk' 2>/dev/null; done"#;
+    let found = adb_shell(adb_bin, target, &["sh", "-c", find_cmd]);
+
+    let mut by_dir: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+    for line in found.lines() {
+        let p = line.trim();
+        if !p.ends_with(".apk") || !p.starts_with('/') {
+            continue;
+        }
+        if let Some(idx) = p.rfind('/') {
+            let dir = p[..idx].to_string();
+            by_dir.entry(dir).or_default().push(p.to_string());
+        }
+    }
+
+    if by_dir.is_empty() {
+        return Err("No downloaded .apk files found in Aurora Store's Downloads folder. Tap Install in Aurora first so it downloads the files, then click this button.".to_string());
+    }
+
+    let mut installed = 0usize;
+    let mut errors: Vec<String> = Vec::new();
+
+    for (dir, apks) in by_dir {
+        let folder_name = dir.rsplit('/').next().unwrap_or("app");
+        on_progress(&format!("Installing {} ({} APK split(s)) via ADB pm...", folder_name, apks.len()));
+
+        // Run an atomic pm install-create -> write -> commit session right on the STB
+        let mut script = String::from("set -e; sid=$(pm install-create -r -d -g | sed -n 's/.*\\[\\([0-9]*\\)\\].*/\\1/p'); [ -n \"$sid\" ] || { echo 'ERR:pm install-create failed'; exit 1; }; ");
+        for (i, apk) in apks.iter().enumerate() {
+            let safe_apk = apk.replace('\'', "'\\''");
+            script.push_str(&format!(
+                "sz=$(wc -c < '{}'); pm install-write -S \"$sz\" \"$sid\" \"split_{}.apk\" '{}' >/dev/null; ",
+                safe_apk, i, safe_apk
+            ));
+        }
+        script.push_str("pm install-commit \"$sid\"");
+
+        let out = adb_shell(adb_bin, target, &["sh", "-c", &script]);
+        if out.to_ascii_lowercase().contains("success") {
+            installed += 1;
+        } else {
+            let reason = out.trim();
+            if reason.contains("UPDATE_INCOMPATIBLE") || reason.contains("INCONSISTENT_CERTIFICATES") {
+                errors.push(format!("{}: blocked by Android signature mismatch (preinstalled OEM system app like Netflix/Chromecast cannot be overwritten without root)", folder_name));
+            } else {
+                errors.push(format!("{}: {}", folder_name, if reason.is_empty() { "install failed" } else { reason }));
+            }
+        }
+    }
+
+    if installed > 0 && errors.is_empty() {
+        Ok(format!("Installed {} Aurora Store app bundle(s) cleanly via ADB!", installed))
+    } else if installed > 0 {
+        Ok(format!("Installed {} app(s). Skipped/failed: {}", installed, errors.join(" | ")))
+    } else {
+        Err(errors.join(" | "))
+    }
+}

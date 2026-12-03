@@ -923,6 +923,79 @@ fn main() -> Result<()> {
         });
     }
 
+    // -----------------------------------------------------------------------
+    // Log Copy/Export, Screenshots Folder & Aurora ADB Split-APK Installer
+    // -----------------------------------------------------------------------
+    {
+        let weak = ui.as_weak();
+        ui.on_copy_provision_log(move || {
+            if let Some(u) = weak.upgrade() {
+                let txt = u.get_logs_text().to_string();
+                match copy_text_to_os_clipboard(&txt) {
+                    Ok(()) => show_toast(&weak, "Diagnostic Event Log copied to clipboard!"),
+                    Err(e) => show_toast(&weak, e),
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_export_provision_log(move || {
+            if let Some(u) = weak.upgrade() {
+                let txt = u.get_logs_text().to_string();
+                let ts = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let out_file = ferrostb_logs_dir().join(format!("FerroSTB_log_{}.txt", ts));
+                match std::fs::write(&out_file, txt) {
+                    Ok(()) => {
+                        open_dir_in_file_manager(&ferrostb_logs_dir());
+                        show_toast(&weak, format!("Exported log to {}", out_file.display()));
+                    }
+                    Err(e) => show_toast(&weak, format!("Failed exporting log: {}", e)),
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_open_screenshots_dir(move || {
+            let dir = ferrostb_pictures_dir();
+            open_dir_in_file_manager(&dir);
+            show_toast(&weak, format!("Screenshots folder: {}", dir.display()));
+        });
+    }
+    {
+        let rt_c = rt.clone();
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_install_aurora_downloads(move || {
+            let Some(target) = st.active_target() else {
+                show_toast(&weak, "Connect to your Jio STB first");
+                return;
+            };
+            show_toast(&weak, "Installing downloaded Aurora Store APKs directly via ADB...");
+            let weak_c = weak.clone();
+            rt_c.spawn_blocking(move || {
+                let Ok(dir) = assets::extract_adb_only() else {
+                    show_toast(&weak_c, "ADB extraction failed");
+                    return;
+                };
+                let w_prog = weak_c.clone();
+                let res = adb::install_aurora_downloads_via_adb(
+                    &assets::adb_bin_path(&dir),
+                    &target,
+                    &move |msg| show_toast(&w_prog, msg),
+                );
+                match res {
+                    Ok(m) => show_toast(&weak_c, m),
+                    Err(e) => show_toast(&weak_c, e),
+                }
+            });
+        });
+    }
+
     // Start / Stop Provisioning
     {
         let rt_c = rt.clone();
@@ -1840,4 +1913,87 @@ fn main() -> Result<()> {
     state.stop_provision();
     provisioner::cleanup_firewall_and_services();
     Ok(())
+}
+
+fn ferrostb_pictures_dir() -> std::path::PathBuf {
+    #[cfg(windows)]
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        let dir = std::path::PathBuf::from(profile).join("Pictures").join("FerroSTB");
+        let _ = std::fs::create_dir_all(&dir);
+        return dir;
+    }
+    #[cfg(not(windows))]
+    if let Ok(home) = std::env::var("HOME") {
+        let dir = std::path::PathBuf::from(home).join("Pictures").join("FerroSTB");
+        let _ = std::fs::create_dir_all(&dir);
+        return dir;
+    }
+    let dir = std::env::temp_dir().join("FerroSTB_Screenshots");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+fn ferrostb_logs_dir() -> std::path::PathBuf {
+    #[cfg(windows)]
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        let dir = std::path::PathBuf::from(profile).join("Documents").join("FerroSTB_Logs");
+        let _ = std::fs::create_dir_all(&dir);
+        return dir;
+    }
+    #[cfg(not(windows))]
+    if let Ok(home) = std::env::var("HOME") {
+        let dir = std::path::PathBuf::from(home).join("Documents").join("FerroSTB_Logs");
+        let _ = std::fs::create_dir_all(&dir);
+        return dir;
+    }
+    let dir = std::env::temp_dir().join("FerroSTB_Logs");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+fn copy_text_to_os_clipboard(content: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    #[cfg(windows)]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new("clip");
+        c.creation_flags(0x0800_0000);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = Command::new("pbcopy");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = Command::new("sh");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    cmd.args(["-c", "if command -v wl-copy >/dev/null; then wl-copy; elif command -v xclip >/dev/null; then xclip -selection clipboard; else xsel --clipboard --input; fi"]);
+
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Clipboard tool failed: {}", e))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    let _ = child.wait();
+    Ok(())
+}
+
+fn open_dir_in_file_manager(dir: &std::path::Path) {
+    let _ = std::fs::create_dir_all(dir);
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("explorer").arg(dir).spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(dir).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+    }
 }

@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
@@ -8,7 +7,6 @@ const SCRCPY_VERSION: &str = "v5.0.1";
 
 static ACTIVE_SCRCPY: OnceLock<Mutex<Option<Child>>> = OnceLock::new();
 static CACHED_BIN: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
-static HW_HEVC_CACHE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
 
 fn scrcpy_exe_name() -> &'static str {
     if cfg!(windows) {
@@ -96,8 +94,6 @@ fn official_archive_asset() -> (&'static str, &'static str) {
     }
 }
 
-/// Locates bundled `scrcpy` next to the FerroSTB executable or in the local cache,
-/// caching the resolved path in memory for instant subsequent launches.
 pub fn ensure_scrcpy_binary<F: Fn(&str)>(on_progress: &F) -> Result<PathBuf, String> {
     let bin_lock = CACHED_BIN.get_or_init(|| Mutex::new(None));
     if let Ok(guard) = bin_lock.lock() {
@@ -134,7 +130,7 @@ pub fn ensure_scrcpy_binary<F: Fn(&str)>(on_progress: &F) -> Result<PathBuf, Str
     std::fs::create_dir_all(&cache_dir).map_err(|e| format!("Failed creating scrcpy cache dir: {}", e))?;
 
     let client = reqwest::blocking::Client::builder()
-        .user_agent("FerroSTB/1.5.2")
+        .user_agent("FerroSTB/1.2.1")
         .timeout(Duration::from_secs(120))
         .build()
         .map_err(|e| e.to_string())?;
@@ -193,47 +189,6 @@ pub fn ensure_scrcpy_binary<F: Fn(&str)>(on_progress: &F) -> Result<PathBuf, Str
     Ok(found)
 }
 
-/// Checks once per STB whether a true hardware H.265/HEVC encoder is exposed by MediaCodec
-/// (strictly ignoring software `c2.android.` and `OMX.google.` encoders so STB CPU stays low).
-fn stb_has_hardware_hevc_encoder(adb_bin: &Path, target: &str) -> bool {
-    let cache = HW_HEVC_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Ok(guard) = cache.lock() {
-        if let Some(&val) = guard.get(target) {
-            return val;
-        }
-    }
-
-    let mut cmd = Command::new(adb_bin);
-    cmd.args(["-s", target, "shell", "cat", "/vendor/etc/media_codecs.xml", "/vendor/etc/media_codecs_performance.xml"]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-
-    let mut has_hw_hevc = false;
-    if let Ok(out) = cmd.output() {
-        let xml = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
-        // Match vendor hardware HEVC encoder entries (e.g., OMX.amlogic.hevc.encoder / c2.amlogic.hevc.encoder)
-        for line in xml.lines() {
-            if line.contains("encoder")
-                && (line.contains("hevc") || line.contains("h265"))
-                && !line.contains("c2.android.")
-                && !line.contains("omx.google.")
-            {
-                has_hw_hevc = true;
-                break;
-            }
-        }
-    }
-
-    if let Ok(mut guard) = cache.lock() {
-        guard.insert(target.to_string(), has_hw_hevc);
-    }
-    has_hw_hevc
-}
-
-/// Stops any previously launched FerroSTB scrcpy session so two encoders never contend on Amlogic VPU.
 fn stop_previous_session() {
     let lock = ACTIVE_SCRCPY.get_or_init(|| Mutex::new(None));
     if let Ok(mut guard) = lock.lock() {
@@ -245,75 +200,8 @@ fn stop_previous_session() {
     }
 }
 
-fn spawn_scrcpy_attempt(
-    scrcpy_bin: &Path,
-    adb_bin: &Path,
-    target: &str,
-    popout: bool,
-    use_hevc: bool,
-    use_cbr: bool,
-) -> Result<Child, String> {
-    let work_dir = scrcpy_bin.parent().unwrap_or_else(|| Path::new("."));
-    let mut cmd = Command::new(scrcpy_bin);
-    cmd.current_dir(work_dir)
-        .env("ADB", adb_bin)
-        .args([
-            "-s",
-            target,
-            "--no-audio",
-            "--hwdec=auto",
-            "--no-mouse-hover",
-            "--no-cleanup",
-            "--keep-active",
-            "--max-size=1920",
-            "--max-fps=60",
-        ]);
-
-    if use_hevc {
-        cmd.arg("--video-codec=h265");
-    } else {
-        cmd.arg("--video-codec=h264");
-    }
-
-    // Keyframe every 1s + instant 100ms repeat frame avoids both blurry scrolling and static-screen launch stalls.
-    if use_cbr {
-        cmd.arg("--video-codec-options=i-frame-interval:int=1,bitrate-mode:int=2,repeat-previous-frame-after:long=100000");
-    } else {
-        cmd.arg("--video-codec-options=i-frame-interval:int=1,repeat-previous-frame-after:long=100000");
-    }
-
-    if popout {
-        cmd.args([
-            "--always-on-top",
-            "--window-title",
-            "FerroSTB Live TV (Pop-Out)",
-            "--window-width",
-            "680",
-            "--video-bit-rate=16M",
-        ]);
-    } else {
-        cmd.args([
-            "--window-title",
-            "FerroSTB Live TV Control",
-            "--video-bit-rate=20M",
-        ]);
-    }
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("Failed launching scrcpy: {}", e))
-}
-
-/// Launches a crisp 1080p60 hardware-accelerated scrcpy window with automatic fallback if
-/// a specific STB MediaCodec rejects HEVC or CBR rate control.
+/// Launches rock-solid universal H.264 1080p60 scrcpy (compatible with all Amlogic STBs
+/// and Intel/AMD/NVIDIA laptops without H.265/CBR black-screen stalls).
 pub fn launch_live_tv_screen<F: Fn(&str)>(
     adb_bin: &Path,
     target: &str,
@@ -323,26 +211,57 @@ pub fn launch_live_tv_screen<F: Fn(&str)>(
     let scrcpy_bin = ensure_scrcpy_binary(&on_progress)?;
     stop_previous_session();
 
-    let hw_hevc = stb_has_hardware_hevc_encoder(adb_bin, target);
-    let codec_label = if hw_hevc { "H.265 HW" } else { "H.264 HW" };
-    on_progress(&format!(
-        "Launching {} ({} • 1080p60 Crisp Scroll)...",
-        if popout { "Pop-Out TV" } else { "Full TV Control" },
-        codec_label
-    ));
+    on_progress(if popout {
+        "Launching Pop-Out TV (H.264 1080p60 @ 12M)..."
+    } else {
+        "Launching Full TV Control (H.264 1080p60 @ 16M)..."
+    });
 
-    let mut child = spawn_scrcpy_attempt(&scrcpy_bin, adb_bin, target, popout, hw_hevc, true)?;
+    let work_dir = scrcpy_bin.parent().unwrap_or_else(|| Path::new("."));
+    let mut cmd = Command::new(&scrcpy_bin);
+    cmd.current_dir(work_dir)
+        .env("ADB", adb_bin)
+        .args([
+            "-s",
+            target,
+            "--no-audio",
+            "--no-mouse-hover",
+            "--no-cleanup",
+            "--video-codec=h264",
+            "--max-size=1920",
+            "--max-fps=60",
+            "--video-codec-options=i-frame-interval=1",
+        ]);
 
-    // Quick 900ms health check: if the STB's MediaCodec rejected CBR or HEVC, auto-fallback to universal H.264 VBR
-    std::thread::sleep(Duration::from_millis(900));
-    let mut final_mode = format!("{} CBR", codec_label);
-    if let Ok(Some(status)) = child.try_wait() {
-        if !status.success() {
-            on_progress("Switching to universal H.264 1080p60 profile...");
-            child = spawn_scrcpy_attempt(&scrcpy_bin, adb_bin, target, popout, false, false)?;
-            final_mode = "H.264 HW".to_string();
-        }
+    if popout {
+        cmd.args([
+            "--always-on-top",
+            "--window-title",
+            "FerroSTB Live TV (Pop-Out)",
+            "--window-width",
+            "680",
+            "--video-bit-rate=12M",
+        ]);
+    } else {
+        cmd.args([
+            "--window-title",
+            "FerroSTB Live TV Control",
+            "--video-bit-rate=16M",
+        ]);
     }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+
+    let child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Failed launching scrcpy: {}", e))?;
 
     let lock = ACTIVE_SCRCPY.get_or_init(|| Mutex::new(None));
     if let Ok(mut guard) = lock.lock() {
@@ -350,8 +269,8 @@ pub fn launch_live_tv_screen<F: Fn(&str)>(
     }
 
     Ok(if popout {
-        format!("Pop-Out TV active ({} • 1080p60 @ 16M). Alt+F=Fullscreen, Right-Click=Back, Middle-Click=Home.", final_mode)
+        "Pop-Out TV active (H.264 1080p60 @ 12M). Alt+F=Fullscreen, Right-Click=Back, Middle-Click=Home.".to_string()
     } else {
-        format!("Full TV Control active ({} • 1080p60 @ 20M). Alt+F=Fullscreen, Right-Click=Back, Middle-Click=Home.", final_mode)
+        "Full TV Control active (H.264 1080p60 @ 16M). Alt+F=Fullscreen, Right-Click=Back, Middle-Click=Home.".to_string()
     })
 }
