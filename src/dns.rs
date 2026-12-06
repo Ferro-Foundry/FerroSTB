@@ -63,11 +63,11 @@ pub async fn run_dns_server(
 
         if should_spoof(&qname) {
             if is_local_host {
-                if logged_host_domains.insert(qname.clone()) {
+                if logged_host_domains.len() < 120 && logged_host_domains.insert(format!("{}:{}", qname, qtype)) {
                     app.log(
                         "DNS",
                         "info",
-                        format!("Spoofed '{}' -> {} (host {})", qname, host_ip, peer.ip()),
+                        format!("Spoofed '{}' (type={}) -> {} (host {})", qname, qtype, host_ip, peer.ip()),
                     );
                 }
             } else {
@@ -75,11 +75,11 @@ pub async fn run_dns_server(
                     st.dns_spoof_count += 1;
                 }
                 app.set_step(2, "STB DNS & Clock Sync Active");
-                if logged_domains.insert(qname.clone()) {
+                if logged_domains.len() < 120 && logged_domains.insert(format!("{}:{}", qname, qtype)) {
                     app.log(
                         "DNS",
                         "ok",
-                        format!("Spoofed '{}' -> {} (STB {})", qname, host_ip, peer.ip()),
+                        format!("Spoofed '{}' (type={}) -> {} (STB {})", qname, qtype, host_ip, peer.ip()),
                     );
                 }
             }
@@ -92,13 +92,14 @@ pub async fn run_dns_server(
             }
         } else {
             if !is_local_host
-                && (qname.contains("jio") || qname.contains("iwedia") || qname.contains("bluebank"))
-                && logged_ignored.insert(qname.clone())
+                && !qname.is_empty()
+                && logged_ignored.len() < 200
+                && logged_ignored.insert(format!("{}:{}", qname, qtype))
             {
                 app.log(
                     "DNS",
                     "info",
-                    format!("Blocked (NXDOMAIN) '{}' from STB {}", qname, peer.ip()),
+                    format!("Unspoofed (NXDOMAIN) '{}' (type={}) from STB {}", qname, qtype, peer.ip()),
                 );
             }
             if let Some(resp) = build_nxdomain_response(&buf[..len]) {

@@ -11,10 +11,12 @@ use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+use tokio::time::timeout;
 use tokio_openssl::SslStream;
 
 const PRECOMPUTED_NETCHECK: &str = "UzLgdFHvJkBfRQiHnNQit+55dub3o1PbxIhuNZ7oJc8=";
@@ -62,7 +64,7 @@ struct EngineState {
     unknown_ca_pre_swap: bool,
     unknown_ca_post_swap: bool,
     patched_fw_reported: bool,
-    port443_warned: bool,
+    port443_snis_logged: HashSet<String>,
 }
 
 impl EngineState {
@@ -79,7 +81,7 @@ impl EngineState {
             unknown_ca_pre_swap: false,
             unknown_ca_post_swap: false,
             patched_fw_reported: false,
-            port443_warned: false,
+            port443_snis_logged: HashSet::new(),
         }
     }
 }
@@ -157,6 +159,21 @@ pub async fn run_cwmp_servers(
                                     app_conn.note_detected_stb(&peer.ip().to_string());
                                 }
 
+                                let mut hello_buf = [0u8; 2048];
+                                let peek_len = timeout(Duration::from_millis(500), tcp.peek(&mut hello_buf))
+                                    .await
+                                    .ok()
+                                    .and_then(|r| r.ok())
+                                    .unwrap_or(0);
+                                let sni_label = if peek_len >= 5 && hello_buf[0] == 0x16 {
+                                    extract_tls_sni(&hello_buf[..peek_len])
+                                        .unwrap_or_else(|| "no-sni".to_string())
+                                } else if peek_len >= 4 {
+                                    "non-tls".to_string()
+                                } else {
+                                    "unknown".to_string()
+                                };
+
                                 let (ssl_res, cert_gen) = {
                                     let guard = acc_lock.read().unwrap();
                                     (Ssl::new(guard.0.context()), guard.1)
@@ -181,8 +198,8 @@ pub async fn run_cwmp_servers(
                                                 let err_str = e.to_string();
                                                 if matches!(port, 8443 | 9443 | 7443) {
                                                     let msg = format!(
-                                                        "Port :{} rejected TLS from {} ({})",
-                                                        port, peer.ip(), err_str
+                                                        "Port :{} rejected TLS from {} [sni={}] ({})",
+                                                        port, peer.ip(), sni_label, err_str
                                                     );
                                                     if let Ok(mut st) = app_conn.inner.lock() {
                                                         st.tls_rejection = Some(msg.clone());
@@ -197,12 +214,8 @@ pub async fn run_cwmp_servers(
                                                     let should_log = eng
                                                         .lock()
                                                         .map(|mut st| {
-                                                            if !st.port443_warned {
-                                                                st.port443_warned = true;
-                                                                true
-                                                            } else {
-                                                                false
-                                                            }
+                                                            st.port443_snis_logged.len() < 40
+                                                                && st.port443_snis_logged.insert(sni_label.clone())
                                                         })
                                                         .unwrap_or(true);
                                                     if should_log {
@@ -210,8 +223,8 @@ pub async fn run_cwmp_servers(
                                                             "CWMP",
                                                             "info",
                                                             format!(
-                                                                "Port :{} background app TLS closed by {} ({})",
-                                                                port, peer.ip(), err_str
+                                                                "Port :{} TLS closed by {} [sni={}] ({})",
+                                                                port, peer.ip(), sni_label, err_str
                                                             ),
                                                         );
                                                     }
@@ -242,6 +255,53 @@ pub async fn run_cwmp_servers(
 fn is_unknown_ca_alert(err: &str) -> bool {
     let low = err.to_ascii_lowercase();
     low.contains("unknown ca") || low.contains("alert 48")
+}
+
+fn extract_tls_sni(buf: &[u8]) -> Option<String> {
+    if buf.len() < 43 || buf[0] != 0x16 || buf[5] != 0x01 {
+        return None;
+    }
+    let mut pos: usize = 9 + 2 + 32; // Handshake header + client_version + random
+    let sid_len = *buf.get(pos)? as usize;
+    pos = pos.checked_add(1 + sid_len)?;
+
+    let cs_len = u16::from_be_bytes([*buf.get(pos)?, *buf.get(pos + 1)?]) as usize;
+    pos = pos.checked_add(2 + cs_len)?;
+
+    let cm_len = *buf.get(pos)? as usize;
+    pos = pos.checked_add(1 + cm_len)?;
+
+    let ext_total = u16::from_be_bytes([*buf.get(pos)?, *buf.get(pos + 1)?]) as usize;
+    pos = pos.checked_add(2)?;
+    let ext_end = pos.saturating_add(ext_total).min(buf.len());
+
+    while pos + 4 <= ext_end {
+        let ext_type = u16::from_be_bytes([buf[pos], buf[pos + 1]]);
+        let ext_len = u16::from_be_bytes([buf[pos + 2], buf[pos + 3]]) as usize;
+        pos += 4;
+        let next_pos = pos.checked_add(ext_len)?;
+        if next_pos > ext_end {
+            break;
+        }
+        if ext_type == 0x0000 && ext_len >= 5 {
+            let mut sni_pos = pos + 2; // skip server_name_list_length
+            while sni_pos + 3 <= next_pos {
+                let name_type = buf[sni_pos];
+                let name_len = u16::from_be_bytes([buf[sni_pos + 1], buf[sni_pos + 2]]) as usize;
+                sni_pos += 3;
+                let name_end = sni_pos.checked_add(name_len)?;
+                if name_end > next_pos {
+                    break;
+                }
+                if name_type == 0x00 {
+                    return Some(String::from_utf8_lossy(&buf[sni_pos..name_end]).to_string());
+                }
+                sni_pos = name_end;
+            }
+        }
+        pos = next_pos;
+    }
+    None
 }
 
 fn record_cwmp_unknown_ca(
