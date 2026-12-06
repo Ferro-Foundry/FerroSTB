@@ -27,6 +27,20 @@ use std::time::Duration;
 
 slint::include_modules!();
 
+#[cfg(target_os = "windows")]
+fn init_windows_utf8_console() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetConsoleOutputCP(wCodePageID: u32) -> i32;
+        fn SetConsoleCP(wCodePageID: u32) -> i32;
+    }
+    // Ensure UTF-8 output so Windows console / copied logs never show mojibake
+    unsafe {
+        SetConsoleOutputCP(65001);
+        SetConsoleCP(65001);
+    }
+}
+
 fn copy_to_clipboard(text: &str) {
     #[cfg(target_os = "windows")]
     {
@@ -243,6 +257,9 @@ fn trigger_refresh_packages(
 }
 
 fn main() -> Result<()> {
+    #[cfg(target_os = "windows")]
+    init_windows_utf8_console();
+
     let rt = Arc::new(
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -275,6 +292,7 @@ fn main() -> Result<()> {
     let search_gen = Arc::new(AtomicU64::new(1));
 
     let ui = MainWindow::new()?;
+    ui.set_app_version(format!("v{} · Native Suite", env!("CARGO_PKG_VERSION")).into());
     populate_lan_ips(&ui, &state);
     ui.set_jhs_cert_ready(jhs_ready);
     ui.set_jhs_cert_source(jhs_src.into());
@@ -1709,19 +1727,32 @@ fn main() -> Result<()> {
                     .map_err(|e| e.to_string())
                     .and_then(|dir| adb::capture_screenshot_bytes(&assets::adb_bin_path(&dir), &target))
                     .and_then(|png| {
+                        let ts = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0);
+                        let saved_path = ferrostb_pictures_dir().join(format!("FerroSTB_{}.png", ts));
+                        let saved = std::fs::write(&saved_path, &png).is_ok();
                         let rgba = image::load_from_memory(&png)
                             .map_err(|e| e.to_string())?
                             .to_rgba8();
                         let (w, h) = rgba.dimensions();
-                        Ok((rgba.into_raw(), w, h))
+                        Ok((rgba.into_raw(), w, h, saved))
                     });
                 match res {
-                    Ok((raw, w, h)) => {
+                    Ok((raw, w, h, saved)) => {
                         let _ = weak_c.upgrade_in_event_loop(move |u| {
                             let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&raw, w, h);
                             u.set_screenshot_image(Image::from_rgba8(buf));
                             u.set_has_screenshot(true);
-                            u.set_toast_message("Screenshot captured!".into());
+                            u.set_toast_message(
+                                if saved {
+                                    "Screenshot captured & saved to Pictures/FerroSTB!"
+                                } else {
+                                    "Screenshot captured!"
+                                }
+                                .into(),
+                            );
                             u.set_toast_visible(true);
                         });
                     }

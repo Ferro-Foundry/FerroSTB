@@ -59,6 +59,10 @@ struct EngineState {
     any_set_succeeded: bool,
     rpc_counter: usize,
     auto_swapped_cert: bool,
+    unknown_ca_pre_swap: bool,
+    unknown_ca_post_swap: bool,
+    patched_fw_reported: bool,
+    port443_warned: bool,
 }
 
 impl EngineState {
@@ -72,6 +76,10 @@ impl EngineState {
             any_set_succeeded: false,
             rpc_counter: 0,
             auto_swapped_cert: false,
+            unknown_ca_pre_swap: false,
+            unknown_ca_post_swap: false,
+            patched_fw_reported: false,
+            port443_warned: false,
         }
     }
 }
@@ -101,10 +109,11 @@ pub async fn run_cwmp_servers(
     cert_label: &str,
     stb_ip_tx: watch::Sender<Option<IpAddr>>,
     stb_done_tx: watch::Sender<Option<IpAddr>>,
+    patched_tx: watch::Sender<bool>,
     app: Arc<AppState>,
 ) -> Result<Vec<JoinHandle<()>>> {
     let initial_acceptor = build_ssl_acceptor(&cert_pem)?;
-    let shared_acceptor = Arc::new(RwLock::new(initial_acceptor));
+    let shared_acceptor = Arc::new(RwLock::new((initial_acceptor, 0u64)));
 
     let engine = Arc::new(Mutex::new(EngineState::new(family)));
     let session_complete = Arc::new(AtomicBool::new(false));
@@ -119,6 +128,7 @@ pub async fn run_cwmp_servers(
                 let acc_lock = shared_acceptor.clone();
                 let ip_tx = stb_ip_tx.clone();
                 let done_tx = stb_done_tx.clone();
+                let patch_tx = patched_tx.clone();
                 let eng = engine.clone();
                 let done_flag = session_complete.clone();
                 let app_c = app.clone();
@@ -129,6 +139,7 @@ pub async fn run_cwmp_servers(
                             let acc_lock = acc_lock.clone();
                             let ip_tx = ip_tx.clone();
                             let done_tx = done_tx.clone();
+                            let patch_tx = patch_tx.clone();
                             let eng = eng.clone();
                             let done_flag = done_flag.clone();
                             let app_conn = app_c.clone();
@@ -146,9 +157,9 @@ pub async fn run_cwmp_servers(
                                     app_conn.note_detected_stb(&peer.ip().to_string());
                                 }
 
-                                let ssl_res = {
+                                let (ssl_res, cert_gen) = {
                                     let guard = acc_lock.read().unwrap();
-                                    Ssl::new(guard.context())
+                                    (Ssl::new(guard.0.context()), guard.1)
                                 };
 
                                 if let Ok(ssl) = ssl_res {
@@ -167,14 +178,43 @@ pub async fn run_cwmp_servers(
                                                 .await;
                                             }
                                             Err(e) => {
-                                                let msg = format!("Port :{} rejected TLS from {} ({})", port, peer.ip(), e);
-                                                if let Ok(mut st) = app_conn.inner.lock() {
-                                                    st.tls_rejection = Some(msg.clone());
-                                                }
-                                                app_conn.log("CWMP", "warn", msg);
-
+                                                let err_str = e.to_string();
                                                 if matches!(port, 8443 | 9443 | 7443) {
+                                                    let msg = format!(
+                                                        "Port :{} rejected TLS from {} ({})",
+                                                        port, peer.ip(), err_str
+                                                    );
+                                                    if let Ok(mut st) = app_conn.inner.lock() {
+                                                        st.tls_rejection = Some(msg.clone());
+                                                    }
+                                                    app_conn.log("CWMP", "warn", msg);
+
+                                                    if !peer.ip().is_loopback() && is_unknown_ca_alert(&err_str) {
+                                                        record_cwmp_unknown_ca(&eng, &app_conn, port, cert_gen, &patch_tx);
+                                                    }
                                                     try_auto_swap_certificate(&acc_lock, &eng, &app_conn);
+                                                } else {
+                                                    let should_log = eng
+                                                        .lock()
+                                                        .map(|mut st| {
+                                                            if !st.port443_warned {
+                                                                st.port443_warned = true;
+                                                                true
+                                                            } else {
+                                                                false
+                                                            }
+                                                        })
+                                                        .unwrap_or(true);
+                                                    if should_log {
+                                                        app_conn.log(
+                                                            "CWMP",
+                                                            "info",
+                                                            format!(
+                                                                "Port :{} background app TLS closed by {} ({})",
+                                                                port, peer.ip(), err_str
+                                                            ),
+                                                        );
+                                                    }
                                                 }
                                             }
                                         }
@@ -199,8 +239,59 @@ pub async fn run_cwmp_servers(
     Ok(handles)
 }
 
+fn is_unknown_ca_alert(err: &str) -> bool {
+    let low = err.to_ascii_lowercase();
+    low.contains("unknown ca") || low.contains("alert 48")
+}
+
+fn record_cwmp_unknown_ca(
+    engine: &Arc<Mutex<EngineState>>,
+    app: &Arc<AppState>,
+    port: u16,
+    cert_gen: u64,
+    patched_tx: &watch::Sender<bool>,
+) {
+    let should_report = {
+        let Ok(mut st) = engine.lock() else { return };
+        if cert_gen == 0 {
+            st.unknown_ca_pre_swap = true;
+        } else {
+            st.unknown_ca_post_swap = true;
+        }
+        if st.unknown_ca_pre_swap
+            && st.unknown_ca_post_swap
+            && !st.patched_fw_reported
+            && !st.any_set_succeeded
+        {
+            st.patched_fw_reported = true;
+            true
+        } else {
+            false
+        }
+    };
+
+    if should_report {
+        let (dns_hits, ntp_ok, http_ok) = app
+            .inner
+            .lock()
+            .map(|st| (st.dns_spoof_count, st.ntp_synced, st.captive_passed))
+            .unwrap_or((0, false, false));
+
+        app.set_patched_firmware_detected();
+        app.log(
+            "DIAG",
+            "error",
+            format!(
+                "Patched Firmware Suspected (11.4.5+): Network/DNS/NTP worked (DNS={}, NTP={}, HTTP={}), but port :{} rejected BOTH JHS (eMudhra) and JMS (RILROOTCA) certificates with SSL alert 48 (unknown ca). Stop cold-booting -- check Settings -> About on your STB for patched 11.4.5 (Nov 2026+) firmware. (WARNING: Never flash v1 Amlogic USB Burning Tool / Android 9 images onto v2 JioOS 2.0 hardware.)",
+                dns_hits, ntp_ok, http_ok, port
+            ),
+        );
+        let _ = patched_tx.send(true);
+    }
+}
+
 fn try_auto_swap_certificate(
-    acc_lock: &Arc<RwLock<SslAcceptor>>,
+    acc_lock: &Arc<RwLock<(SslAcceptor, u64)>>,
     engine: &Arc<Mutex<EngineState>>,
     app: &Arc<AppState>,
 ) {
@@ -221,13 +312,13 @@ fn try_auto_swap_certificate(
             if let Some((pem, src)) = assets::load_jhs_forged_chain() {
                 if let Ok(new_acc) = build_ssl_acceptor(&pem) {
                     if let Ok(mut w) = acc_lock.write() {
-                        *w = new_acc;
+                        *w = (new_acc, w.1 + 1);
                     }
                     if let Ok(mut st) = engine.lock() {
                         st.family = StbFamily::Jhs;
                     }
                     let note = format!(
-                        "Self-Recovery: STB rejected JMS TLS — hot-swapped to JHS eMudhra chain ({}). Reconnect will succeed automatically.",
+                        "Self-Recovery: STB rejected JMS TLS -- hot-swapped to JHS eMudhra chain ({}). Reconnect will succeed automatically.",
                         src
                     );
                     app.set_auto_switched("jhs", note.clone());
@@ -238,12 +329,12 @@ fn try_auto_swap_certificate(
         StbFamily::Jms => {
             if let Ok(new_acc) = build_ssl_acceptor(assets::ACS_CHAIN_PEM) {
                 if let Ok(mut w) = acc_lock.write() {
-                    *w = new_acc;
+                    *w = (new_acc, w.1 + 1);
                 }
                 if let Ok(mut st) = engine.lock() {
                     st.family = StbFamily::Jms;
                 }
-                let note = "Self-Recovery: STB rejected JHS TLS — hot-swapped to JMS RILROOTCA chain (acs_chain.pem). Reconnect will succeed automatically.".to_string();
+                let note = "Self-Recovery: STB rejected JHS TLS -- hot-swapped to JMS RILROOTCA chain (acs_chain.pem). Reconnect will succeed automatically.".to_string();
                 app.set_auto_switched("jms", note.clone());
                 app.log("RECOVER", "ok", note);
             }
@@ -589,9 +680,9 @@ fn process_stb_response(xml: &str, port: u16, engine: &Arc<Mutex<EngineState>>, 
         if let Some(p_fault) = xml.find("SetParameterValuesFault>") {
             let sub = &xml[p_fault..];
             let pname = extract_tag_value(sub, "ParameterName").unwrap_or("?");
-            app.log("CWMP", "warn", format!("Fault {} ({}) on '{}' — trying next", code, msg, pname));
+            app.log("CWMP", "warn", format!("Fault {} ({}) on '{}' -- trying next", code, msg, pname));
         } else {
-            app.log("CWMP", "warn", format!("Fault {} ({}) — trying next candidate", code, msg));
+            app.log("CWMP", "warn", format!("Fault {} ({}) -- trying next candidate", code, msg));
         }
     }
 }

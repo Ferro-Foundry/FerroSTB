@@ -29,6 +29,7 @@ const PROTECTED_SYSTEM_PREFIXES: &[&str] = &[
 
 const PROTECTED_EXACT_PACKAGES: &[&str] = &[
     "android",
+    "com.hamondev.shevery",
     "com.shevery",
     "com.techgenius.tvoslauncher",
     "com.jio.remote.btserver",
@@ -715,20 +716,43 @@ pub async fn provision_stb(stb_ip: IpAddr, app: Arc<AppState>) -> Result<String>
             app.log(
                 "ADB",
                 "warn",
-                "Still waiting for port 5555 — if CWMP succeeded, cold-reboot STB or toggle USB Debugging ON.",
+                "Still waiting for port 5555 -- if CWMP succeeded, cold-reboot STB or toggle USB Debugging ON.",
             );
         }
         sleep(Duration::from_secs(2)).await;
     }
 
     if !port_open {
-        let (cwmp_ok, tls_rej) = app
+        let (cwmp_ok, tls_rej, patched_fw, dns_hits, ntp_ok, http_ok) = app
             .inner
             .lock()
-            .map(|st| (st.cwmp_set_ok, st.tls_rejection.clone()))
-            .unwrap_or((false, None));
+            .map(|st| {
+                (
+                    st.cwmp_set_ok,
+                    st.tls_rejection.clone(),
+                    st.patched_firmware_detected,
+                    st.dns_spoof_count,
+                    st.ntp_synced,
+                    st.captive_passed,
+                )
+            })
+            .unwrap_or((false, None, false, 0, false, false));
 
-        if let Some(rej) = tls_rej {
+        if patched_fw {
+            app.set_failure(
+                "CWMP / Firmware",
+                "Patched Firmware Detected (11.4.5+)",
+                format!(
+                    "Your network, DNS, and NTP worked (DNS hits: {}, NTP synced: {}, Captive 204: {}), but port :8443 rejected BOTH JHS (eMudhra) and JMS (RILROOTCA) certificates with SSL alert 48 (unknown ca).",
+                    dns_hits, ntp_ok, http_ok
+                ),
+                vec![
+                    "Stop cold-booting -- your network, DNS, and NTP setup already succeeded.",
+                    "Check Settings -> About on your STB for patched 11.4.5 (Nov 2026+) firmware, which blocks the TR-069 unlock.",
+                    "SAFETY WARNING: Never flash v1 Amlogic USB Burning Tool / Android 9 images onto v2 JioOS 2.0 hardware.",
+                ],
+            );
+        } else if let Some(rej) = tls_rej {
             app.set_failure(
                 "CWMP / TLS",
                 "STB Rejected TLS Certificate (Port 5555 Never Opened)",
@@ -764,7 +788,7 @@ pub async fn provision_stb(stb_ip: IpAddr, app: Arc<AppState>) -> Result<String>
         anyhow::bail!("Timed out waiting for port 5555");
     }
 
-    app.log("ADB", "info", format!("Connecting to {} — click 'Allow USB Debugging' on your TV!", target));
+    app.log("ADB", "info", format!("Connecting to {} -- click 'Allow USB Debugging' on your TV!", target));
     let mut connected = false;
     for _ in 0..35 {
         if app.is_cancelled() {
@@ -833,14 +857,14 @@ pub async fn provision_stb(stb_ip: IpAddr, app: Arc<AppState>) -> Result<String>
             Err(e) => app_run.log("ADB", "warn", format!("Shevery install warning: {}", e)),
         }
         let shevery_cmds: &[&[&str]] = &[
-            &["pm", "grant", "com.shevery", "android.permission.WRITE_SECURE_SETTINGS"],
-            &["pm", "grant", "com.shevery", "android.permission.DUMP"],
-            &["pm", "grant", "com.shevery", "android.permission.PACKAGE_USAGE_STATS"],
-            &["appops", "set", "com.shevery", "GET_USAGE_STATS", "allow"],
-            &["appops", "set", "com.shevery", "WRITE_SETTINGS", "allow"],
-            &["appops", "set", "com.shevery", "RUN_IN_BACKGROUND", "allow"],
-            &["appops", "set", "com.shevery", "RUN_ANY_IN_BACKGROUND", "allow"],
-            &["dumpsys", "deviceidle", "whitelist", "+com.shevery"],
+            &["pm", "grant", "com.hamondev.shevery", "android.permission.WRITE_SECURE_SETTINGS"],
+            &["pm", "grant", "com.hamondev.shevery", "android.permission.DUMP"],
+            &["pm", "grant", "com.hamondev.shevery", "android.permission.PACKAGE_USAGE_STATS"],
+            &["appops", "set", "com.hamondev.shevery", "GET_USAGE_STATS", "allow"],
+            &["appops", "set", "com.hamondev.shevery", "WRITE_SETTINGS", "allow"],
+            &["appops", "set", "com.hamondev.shevery", "RUN_IN_BACKGROUND", "allow"],
+            &["appops", "set", "com.hamondev.shevery", "RUN_ANY_IN_BACKGROUND", "allow"],
+            &["dumpsys", "deviceidle", "whitelist", "+com.hamondev.shevery"],
         ];
         for c in shevery_cmds {
             let _ = adb_shell(&adb_run, &tgt_run, c);
@@ -849,7 +873,7 @@ pub async fn provision_stb(stb_ip: IpAddr, app: Arc<AppState>) -> Result<String>
 
         app_run.log("ADB", "info", "Neutralizing stock Jio / Iwedia launchers & locking Home button...");
         let _ = activate_launcher(&adb_run, &tgt_run, TVOS_HOME_COMPONENT);
-        done_items.push("Stock Jio Launchers disabled — Home button locked to tvOS Launcher".to_string());
+        done_items.push("Stock Jio Launchers disabled -- Home button locked to tvOS Launcher".to_string());
 
         app_run.log("ADB", "info", "Removing boot ads, ad injectors & promo screensavers...");
         let _ = remove_boot_ads(&adb_run, &tgt_run);
@@ -869,7 +893,7 @@ pub async fn provision_stb(stb_ip: IpAddr, app: Arc<AppState>) -> Result<String>
     })
     .await?;
 
-    app.log("SUCCESS", "ok", format!("FerroSTB v1.0.0 provisioning complete for {}!", target));
+    app.log("SUCCESS", "ok", format!("FerroSTB v{} provisioning complete for {}!", env!("CARGO_PKG_VERSION"), target));
     app.set_success(target.clone(), summary);
     Ok(target)
 }
@@ -897,7 +921,7 @@ pub fn sync_clock_and_fix_ntp(adb_bin: &Path, target: &str) -> String {
         .to_string();
 
     if dns_mode == "hostname" {
-        "Clock synced & NTP set to time.google.com (Note: Private DNS is ON — turn it Off if cold-boot NTP fails)".to_string()
+        "Clock synced & NTP set to time.google.com (Note: Private DNS is ON -- turn it Off if cold-boot NTP fails)".to_string()
     } else {
         "Clock synced to PC time & auto-NTP fixed (time.google.com)".to_string()
     }

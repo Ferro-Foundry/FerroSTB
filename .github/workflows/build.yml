@@ -163,66 +163,25 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Resolve Dynamic Release Tag (Git Tag or Cargo.toml)
-        id: meta
-        shell: bash
-        run: |
-          if [ "${{ github.ref_type }}" = "tag" ]; then
-            TAG="${{ github.ref_name }}"
-          else
-            VER=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
-            TAG="v${VER}"
-          fi
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "Resolved release tag: ${TAG}"
-
-      - name: Download All Platform Build Artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-
-      - name: Normalize Release Filenames & Generate SHA256SUMS.txt
+      - name: Verify Embedded TLS Certificate Chains
         shell: bash
         run: |
           set -euo pipefail
-          TAG="${{ steps.meta.outputs.tag }}"
-          cd dist
-          for f in *; do
-            [ -f "$f" ] || continue
-            [ "$f" = "SHA256SUMS.txt" ] && continue
-            new_name=$(echo "$f" | sed -E "s/-v[0-9]+\.[0-9]+\.[0-9]+/-${TAG}/g")
-            if [ "$f" != "$new_name" ]; then
-              mv -f "$f" "$new_name"
+          for f in tls/forged_chain.pem tls/acs_chain.pem; do
+            certs=$(grep -c "BEGIN CERTIFICATE" "$f" || true)
+            keys=$(grep -c "PRIVATE KEY" "$f" || true)
+            echo "$f: certs=$certs keys=$keys"
+            if [ "$certs" -lt 2 ] || [ "$keys" -lt 1 ]; then
+              echo "ERROR: $f must include leaf + intermediate/CA chain (>=2 certs) and private key" >&2
+              exit 1
             fi
           done
-          rm -f SHA256SUMS.txt
-          sha256sum *.zip *.tar.gz 2>/dev/null | sort > SHA256SUMS.txt
-          ls -la
-          cat SHA256SUMS.txt
-
-      - name: Point Release Tag to Current Commit
-        if: github.ref_type != 'tag'
-        shell: bash
-        run: |
-          TAG="${{ steps.meta.outputs.tag }}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -f "$TAG" "${{ github.sha }}"
-          git push -f origin "refs/tags/$TAG"
-
-      - name: Fetch git history & tags for SemVer calculation
-        uses: actions/checkout@v4
-        with:
-          path: _ver_repo
-          fetch-depth: 0
 
       - name: Compute next unique SemVer tag & release title
         id: next_ver
         shell: bash
         run: |
           set -euo pipefail
-          cd _ver_repo
           git fetch --tags --force || true
 
           if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
@@ -260,15 +219,37 @@ jobs:
           RAW_SUBJ=$(git log -1 --pretty=%s)
           CLEAN_SUBJ=$(echo "${RAW_SUBJ}" | sed -E 's/^[a-zA-Z]+(\([^)]+\))?!?:[[:space:]]*//' | cut -c1-72)
           CLEAN_SUBJ="$(echo "${CLEAN_SUBJ:0:1}" | tr '[:lower:]' '[:upper:]')${CLEAN_SUBJ:1}"
-          REL_TITLE="FerroSTB ${NEXT_TAG} — ${CLEAN_SUBJ}"
-
-          cd ..
-          rm -rf _ver_repo
+          REL_TITLE="FerroSTB ${NEXT_TAG} -- ${CLEAN_SUBJ}"
 
           echo "tag=${NEXT_TAG}" >> "$GITHUB_OUTPUT"
           echo "title=${REL_TITLE}" >> "$GITHUB_OUTPUT"
           echo "Next release tag: ${NEXT_TAG}"
           echo "Release title:    ${REL_TITLE}"
+
+      - name: Download All Platform Build Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Normalize Release Filenames & Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.next_ver.outputs.tag }}"
+          cd dist
+          for f in *; do
+            [ -f "$f" ] || continue
+            [ "$f" = "SHA256SUMS.txt" ] && continue
+            new_name=$(echo "$f" | sed -E "s/-v[0-9]+\.[0-9]+\.[0-9]+/-${TAG}/g")
+            if [ "$f" != "$new_name" ]; then
+              mv -f "$f" "$new_name"
+            fi
+          done
+          rm -f SHA256SUMS.txt
+          sha256sum *.zip *.tar.gz 2>/dev/null | sort > SHA256SUMS.txt
+          ls -la
+          cat SHA256SUMS.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
@@ -284,17 +265,17 @@ jobs:
             dist/*.tar.gz
             dist/SHA256SUMS.txt
           body: |
-            ### FerroSTB ${{ steps.meta.outputs.tag }} - Single Native Executable (Zero WebView2 / Zero Browser)
+            ### FerroSTB ${{ steps.next_ver.outputs.tag }} - Single Native Executable (Zero WebView2 / Zero Browser)
 
             - **Studio-Polished Native Slint UI:** Neutral obsidian surfaces, concentric geometry, vector icons, and persistent Connect-to-STB banner across all Toolbox views.
             - **Built-In Aurora / Play, Obtainium & F-Droid APK Store:** Search and 1-click sideload Android TV apps with real app icons, multi-mirror ISP failover, live MB/% progress bar, and automatic ARM architecture matching.
             - **Self-Recovering Engine & Subnet Prescriber:** Prescribes exact Static IP/Gateway/DNS values for your subnet, auto-fingerprints JHS/JMS/JMSD200Av2 models, auto-swaps TLS certificates on mismatch, and detects IPv6 DNS leaks.
-            - **Universal STB Fixes & Toolbox:** 1-click Wi-Fi captive portal & cold-boot NTP clock sync, 28-minute sleep popup & Home key repair, critical Jio BT remote hard-guard, `.xapk`/`.apks` split-bundle installer, click-to-tap virtual remote, and `.ferrostb` setup profiles.
+            - **Universal STB Fixes & Toolbox:** 1-click Wi-Fi captive portal & cold-boot NTP clock sync, 28-minute sleep popup & Home key repair, critical Jio BT remote hard-guard, click-to-tap virtual remote, Live Telemetry, and `scrcpy` live TV mirroring.
 
             #### Release Archives
-            - `FerroSTB-Windows-${{ steps.meta.outputs.tag }}.zip` - Single `ferrostb.exe` for Windows 10/11 (Run as Administrator).
-            - `FerroSTB-Linux-${{ steps.meta.outputs.tag }}.zip` / `.tar.gz` - Single `ferrostb` for Linux x86_64 (`sudo ./ferrostb`).
-            - `FerroSTB-macOS-${{ steps.meta.outputs.tag }}.zip` / `.tar.gz` - Universal binary for macOS (Apple Silicon & Intel - run `xattr -d com.apple.quarantine ./ferrostb` once, then `sudo ./ferrostb`).
+            - `FerroSTB-Windows-${{ steps.next_ver.outputs.tag }}.zip` - Single `ferrostb.exe` for Windows 10/11 (Run as Administrator).
+            - `FerroSTB-Linux-${{ steps.next_ver.outputs.tag }}.zip` / `.tar.gz` - Single `ferrostb` for Linux x86_64 (`sudo ./ferrostb`).
+            - `FerroSTB-macOS-${{ steps.next_ver.outputs.tag }}.zip` / `.tar.gz` - Universal binary for macOS (Apple Silicon & Intel - run `xattr -d com.apple.quarantine ./ferrostb` once, then `sudo ./ferrostb`).
             - `SHA256SUMS.txt` - SHA-256 checksums for verifying all release archives.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

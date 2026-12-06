@@ -10,12 +10,11 @@ FerroSTB is a free, lightweight native Windows, Linux, and macOS desktop app tha
 **Single-Binary Native Slint & Rust TR-069 Provisioner, Self-Recovering Diagnostics, Aurora/Obtainium APK Store & Visual ADB Toolbox**
 
 <p>
-  <img src="https://img.shields.io/badge/Version-v1.0.0-0969DA?style=flat-square" alt="Version v1.0.0" />
+  <img src="https://img.shields.io/github/v/release/eadxmz/FerroSTB?style=flat-square&color=1F6FEB&label=Latest%20Release" alt="Latest Release" />
   <img src="https://img.shields.io/badge/UI-Slint%201.19%20Native-6D50F5?style=flat-square" alt="UI Slint 1.19 Native" />
   <img src="https://img.shields.io/badge/Built%20With-Rust%202021-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Built With Rust" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-2EA043?style=flat-square" alt="Platform Windows Linux and macOS" />
   <img src="https://img.shields.io/badge/Target-Jio%20STB%20%2F%20Android%20TV-8957E5?style=flat-square&logo=android&logoColor=white" alt="Target Jio STB" />
-  <img src="https://img.shields.io/github/v/release/eadxmz/FerroSTB?style=flat-square&color=1F6FEB&label=Release" alt="Latest Release" />
   <img src="https://img.shields.io/github/license/eadxmz/FerroSTB?style=flat-square&color=6E7781&label=License" alt="License" />
 </p>
 
@@ -64,9 +63,29 @@ FerroSTB is a free, lightweight native Windows, Linux, and macOS desktop app tha
 **FerroSTB** is a standalone, single-binary Rust desktop suite (`ferrostb.exe` on Windows, `ferrostb` on Linux & macOS) featuring a native **Slint** interface with zero browser or WebView2 dependencies. It unifies the entire network spoofing stack, TR-069 CWMP TLS server, self-recovering diagnostic engine, a 3-source **Aurora / Play, Obtainium & F-Droid APK Store**, a visual post-unlock ADB Toolbox, and an interactive ADB terminal into a single executable with all runtime APKs, TLS chains, and platform ADB binaries embedded directly in memory.
 
 > [!NOTE]
-> **Supported Hardware & Firmware:**
-> * **JHS Series (`JHSB200` / `JHSC200` / `JHSD200` — JioOS 2.0):** Uses the bundled eMudhra certificate chain (`forged_chain.pem`), traverses the `Device.JioSTB.*` TR-069 tree, freezes Iwedia OTA services, and preserves `com.jio.tr069client` so wireless ADB (`:5555`) survives reboots.
-> * **JMS Series (`JMSC200Av2` / `JMSB200A` / `JMSD200A` — JioOS 1.x):** Uses the embedded `RILROOTCA` chain (`acs_chain.pem`), traverses `Device.JSTB.*`, and strips `com.jio.tr069client` cleanly after unlocking ADB.
+> **Scope & Sovereignty (Reversible Userspace Unlock):**
+> FerroSTB performs a **reversible userspace unlock, debloat (`--user 0`), and OTA freeze**—not a bootloader unlock. Your STB keeps its locked bootloader, green Verified Boot, and Jio-signed firmware, and a factory reset restores stock behavior.
+>
+> * **Supported Hardware:**
+>   * **JHS Series (`JHSB200` / `JHSC200` / `JHSD200` — JioOS 2.0):** Uses the bundled eMudhra certificate chain (`forged_chain.pem`), traverses `Device.JioSTB.*`, freezes Iwedia OTA services, and preserves `com.jio.tr069client` so wireless ADB (`:5555`) survives cold reboots.
+>   * **JMS Series (`JMSC200A` / `JMSB200A` / `JMSD200A` — JioOS 1.x):** Uses the embedded `RILROOTCA` chain (`acs_chain.pem`), traverses `Device.JSTB.*`, and strips `com.jio.tr069client` cleanly after unlocking ADB.
+> * **Optional DNS-Level Hardening (NextDNS / Private DNS):** Even with OTA updaters frozen, `com.jio.tr069client` and `tr069native` retry every 30s in the background. To cut ACS and heartbeat traffic cleanly without breaking Google, YouTube, Netflix, Hotstar, or ADB, block these three domains in NextDNS / Private DNS:
+>   * `acs.oss.jio.com`
+>   * `jiodeviceheartbeat-v4.jio.com`
+>   * `jiodeviceheartbeat-v6.jio.com`
+>   * **Important:** **Reboot the STB after adding these blocks** so `com.jio.tr069client` flushes its in-memory `resolvedIpCache`.
+
+### Firmware Compatibility Matrix
+
+| Hardware / Build | JioOS / Kernel | TR-069 Unlock Status | Notes & Safety Warnings |
+| :--- | :--- | :--- | :--- |
+| **`JHSB200` / `JHSC200` / `JHSD200`** (Pre-Nov 2026 builds, e.g. `11.3.46`) | JioOS 2.0 | **Supported** | Uses eMudhra `forged_chain.pem`; preserves `com.jio.tr069client` for reboot-persistent ADB `:5555`. |
+| **`STB-JHSD200-11.4.5`** (Kernel compiled **Nov 4, 2026+**) | JioOS 2.0 (`4.9.269`) | **Currently Patched** | Rejects both eMudhra and RILROOTCA on `:8443` with SSL alert 48 (`unknown ca`). FerroSTB detects this automatically and stops cold-boot retries. |
+| **`JMSC200A` / `JMSB200A` / `JMSD200A`** | JioOS 1.x | **Supported** | Uses `RILROOTCA` (`acs_chain.pem`). |
+
+> [!CAUTION]
+> **Do Not Flash v1 Images onto v2 Hardware:**
+> **Never** flash v1 Amlogic USB Burning Tool / Android 9 ROMs onto v2 JioOS 2.0 boxes (`JHSB200` / `JHSC200` / `JHSD200`)—doing so carries a high hard-brick risk. On patched `11.4.5+` v2 boxes, stock recovery also enforces rollback/timestamp checks on older signed FOTA zips unless the TR-069 downgrade flag is enabled first.
 
 > [!TIP]
 > **Self-Recovery & Troubleshooting:**
@@ -82,19 +101,13 @@ FerroSTB is a free, lightweight native Windows, Linux, and macOS desktop app tha
 
 ## Release Bundles
 
-Pre-compiled single-binary releases are published automatically to the **[Releases](https://github.com/eadxmz/FerroSTB/releases)** page on every update:
-
-<p>
-  <img src="https://img.shields.io/badge/Windows%20x64-FerroSTB--Windows--v1.0.0.zip-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Windows Release" />
-  <img src="https://img.shields.io/badge/Linux%20x64-FerroSTB--Linux--v1.0.0.zip%20%7C%20.tar.gz-FCC624?style=flat-square&logo=linux&logoColor=black" alt="Linux Release" />
-  <img src="https://img.shields.io/badge/macOS%20Universal-FerroSTB--macOS--v1.0.0.zip%20%7C%20.tar.gz-181717?style=flat-square&logo=apple&logoColor=white" alt="macOS Release" />
-</p>
+Pre-compiled single-binary releases are published automatically to the **[Releases](https://github.com/eadxmz/FerroSTB/releases)** page on every update (replace `<tag>` with the latest release tag, e.g. `v1.3.2`):
 
 | Release Archive | Target OS | Included Binary |
 | :--- | :--- | :--- |
-| **`FerroSTB-Windows-v1.0.0.zip`** | Windows 10 / 11 (`x86_64-pc-windows-msvc`) | `ferrostb.exe` |
-| **`FerroSTB-Linux-v1.0.0.zip`** / **`.tar.gz`** | Linux (`x86_64-unknown-linux-gnu`) | `ferrostb` |
-| **`FerroSTB-macOS-v1.0.0.zip`** / **`.tar.gz`** | macOS Universal (`arm64` Apple Silicon + `x86_64` Intel) | `ferrostb` |
+| **`FerroSTB-Windows-<tag>.zip`** | Windows 10 / 11 (`x86_64-pc-windows-msvc`) | `ferrostb.exe` |
+| **`FerroSTB-Linux-<tag>.zip`** / **`.tar.gz`** | Linux (`x86_64-unknown-linux-gnu`) | `ferrostb` |
+| **`FerroSTB-macOS-<tag>.zip`** / **`.tar.gz`** | macOS Universal (`arm64` Apple Silicon + `x86_64` Intel) | `ferrostb` |
 | **`SHA256SUMS.txt`** | Windows, Linux & macOS | SHA-256 checksums for verifying all release archives |
 
 ---
@@ -147,7 +160,7 @@ Once your STB is unlocked, use the built-in Toolbox tabs (with a prominent **Con
 ## Prerequisites
 
 1. **A Windows 10/11, Linux (`x86_64`), or macOS (Apple Silicon / Intel) computer** connected to the same router as your Jio STB.
-2. **Release Archive** from the **[Releases](https://github.com/eadxmz/FerroSTB/releases)** page (`FerroSTB-Windows-v1.0.0.zip`, `FerroSTB-Linux-v1.0.0.tar.gz`, or `FerroSTB-macOS-v1.0.0.tar.gz`).
+2. **Release Archive** from the **[Releases](https://github.com/eadxmz/FerroSTB/releases)** page (`FerroSTB-Windows-<tag>.zip`, `FerroSTB-Linux-<tag>.tar.gz`, or `FerroSTB-macOS-<tag>.tar.gz`).
 3. **Any empty USB flash drive** (used briefly in Step 3 to open the hidden stock Android Settings menu on the STB).
 
 ---
@@ -164,18 +177,18 @@ Once your STB is unlocked, use the built-in Toolbox tabs (with a prominent **Con
 ### Step 2: Launch FerroSTB & Note Your Prescribed Static IP Settings
 
 * **On Windows:**
-  1. Extract `FerroSTB-Windows-v1.0.0.zip`.
+  1. Extract `FerroSTB-Windows-<tag>.zip`.
   2. Right-click **`ferrostb.exe`** and select **Run as administrator**.
 
 * **On Linux:**
   ```bash
-  tar -xzf FerroSTB-Linux-v1.0.0.tar.gz && cd FerroSTB-Linux
+  tar -xzf FerroSTB-Linux-<tag>.tar.gz && cd FerroSTB-Linux
   sudo ./ferrostb
   ```
 
 * **On macOS (Apple Silicon & Intel):**
   ```bash
-  tar -xzf FerroSTB-macOS-v1.0.0.tar.gz && cd FerroSTB-macOS
+  tar -xzf FerroSTB-macOS-<tag>.tar.gz && cd FerroSTB-macOS
   xattr -d com.apple.quarantine ./ferrostb
   sudo ./ferrostb
   ```
@@ -201,6 +214,13 @@ FerroSTB automatically ignores VPN interfaces (such as Cloudflare WARP or Tailsc
 
 > [!WARNING]
 > If Android clears the IP or Gateway fields and displays placeholder text (`192.168.1.128`) after switching to Static, enter your real subnet IP and Gateway manually so the STB stays on your router's subnet.
+
+> [!TIP]
+> **Fallback if `Open` Button Is Missing in `Settings` (`JHSB200v5` / Locked `All apps` Menu):**
+> On some revisions (`JHSB200v5`), only `DroidSettings` has an **Open** button while the main `Settings` entry shows Force Stop / Clear Data / Permissions only. Try these workarounds in order:
+> 1. Scroll to the bottom of **All apps** $\rightarrow$ **Show system apps** and check for a second `Settings` package (`com.android.tv.settings` vs. `com.android.settings`).
+> 2. Press **Back** once or twice from **All apps** to attempt dropping into the Android Settings sidebar (**Network & Internet**).
+> 3. **Most Reliable:** Skip the USB breakout completely—in your **router's LAN / DHCP settings**, set **Primary DNS = Host PC LAN IP** (and **Secondary DNS = `0.0.0.0`** or blank), save, then cold-boot the STB.
 
 ---
 

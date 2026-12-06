@@ -191,7 +191,7 @@ pub fn curated_tv_essentials() -> Vec<StoreEntry> {
             pkg_id: "com.aurora.store".to_string(),
             version: "v4.8.5".to_string(),
             source: "Aurora / Play".to_string(),
-            summary: "Open-source Play Store client with anonymous login—browse & install Play Store TV apps without Google Play Services.".to_string(),
+            summary: "Open-source Play Store client with anonymous login -- browse & install Play Store TV apps without Google Play Services.".to_string(),
             icon_url: "https://f-droid.org/repo/com.aurora.store/en-US/icon.png".to_string(),
             initials: "AU".to_string(),
             download_url: "aurora:official".to_string(),
@@ -753,14 +753,14 @@ where
                 on_progress(
                     0.10 + ratio * 0.72,
                     format!(
-                        "Downloading {} — {:.1} / {:.1} MB ({}%) [{}]",
+                        "Downloading {} -- {:.1} / {:.1} MB ({}%) [{}]",
                         app_name, dl_mb, tot_mb, pct, mirror_label
                     ),
                 );
             } else {
                 on_progress(
                     0.45,
-                    format!("Downloading {} — {:.1} MB [{}]", app_name, dl_mb, mirror_label),
+                    format!("Downloading {} -- {:.1} MB [{}]", app_name, dl_mb, mirror_label),
                 );
             }
         }
@@ -836,7 +836,7 @@ where
                 if idx + 1 < total_mirrors {
                     on_progress(
                         0.06,
-                        format!("{} unavailable — failing over to Mirror {}/{}...", mirror_label, idx + 2, total_mirrors),
+                        format!("{} unavailable -- failing over to Mirror {}/{}...", mirror_label, idx + 2, total_mirrors),
                     );
                 }
             }

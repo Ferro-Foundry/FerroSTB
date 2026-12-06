@@ -122,8 +122,8 @@ pub async fn run_provisioning_pipeline(family: StbFamily, app: Arc<AppState>) {
     let (cert_pem, cert_label) = match family {
         StbFamily::Jhs => match assets::load_jhs_forged_chain() {
             Some((pem, src)) => {
-                app.log("INIT", "ok", format!("JHS mode selected — loaded eMudhra chain from {}", src));
-                (pem, format!("JHS eMudhra — {}", src))
+                app.log("INIT", "ok", format!("JHS mode selected -- loaded eMudhra chain from {}", src));
+                (pem, format!("JHS eMudhra -- {}", src))
             }
             None => {
                 app.set_failure(
@@ -139,7 +139,7 @@ pub async fn run_provisioning_pipeline(family: StbFamily, app: Arc<AppState>) {
             }
         },
         StbFamily::Jms => {
-            app.log("INIT", "ok", "JMS mode selected — using embedded RILROOTCA (acs_chain.pem)");
+            app.log("INIT", "ok", "JMS mode selected -- using embedded RILROOTCA (acs_chain.pem)");
             (assets::ACS_CHAIN_PEM.to_vec(), "JMS RILROOTCA".to_string())
         }
     };
@@ -166,6 +166,7 @@ pub async fn run_provisioning_pipeline(family: StbFamily, app: Arc<AppState>) {
     let (stb_ip_tx, mut stb_ip_rx) = watch::channel::<Option<IpAddr>>(None);
     let (cwmp_done_tx, mut cwmp_done_rx) = watch::channel::<Option<IpAddr>>(None);
     let (port5555_tx, mut port5555_rx) = watch::channel::<Option<IpAddr>>(None);
+    let (patched_tx, mut patched_rx) = watch::channel::<bool>(false);
 
     let dns_sock = acquire_dns_socket(host_ip, &app);
     if dns_sock.is_none() {
@@ -191,7 +192,7 @@ pub async fn run_provisioning_pipeline(family: StbFamily, app: Arc<AppState>) {
             Some(s)
         }
         Err(first_err) => {
-            app.log("NTP", "warn", format!("UDP :123 busy ({}) — evicting host time service & retrying...", first_err));
+            app.log("NTP", "warn", format!("UDP :123 busy ({}) -- evicting host time service & retrying...", first_err));
             stop_host_time_daemon();
             sleep(Duration::from_millis(250)).await;
             match UdpSocket::bind("0.0.0.0:123").await {
@@ -203,7 +204,7 @@ pub async fn run_provisioning_pipeline(family: StbFamily, app: Arc<AppState>) {
                     Some(s)
                 }
                 Err(e) => {
-                    app.log("NTP", "warn", format!("Could not bind UDP :123 ({}) — continuing without local NTP", e));
+                    app.log("NTP", "warn", format!("Could not bind UDP :123 ({}) -- continuing without local NTP", e));
                     None
                 }
             }
@@ -250,7 +251,17 @@ pub async fn run_provisioning_pipeline(family: StbFamily, app: Arc<AppState>) {
         }));
     }
 
-    match cwmp::run_cwmp_servers(family, cert_pem, &cert_label, stb_ip_tx.clone(), cwmp_done_tx, app.clone()).await {
+    match cwmp::run_cwmp_servers(
+        family,
+        cert_pem,
+        &cert_label,
+        stb_ip_tx.clone(),
+        cwmp_done_tx,
+        patched_tx,
+        app.clone(),
+    )
+    .await
+    {
         Ok(handles) => {
             if let Ok(mut st) = app.inner.lock() {
                 st.cwmp_bound = true;
@@ -275,7 +286,7 @@ pub async fn run_provisioning_pipeline(family: StbFamily, app: Arc<AppState>) {
         }
     }
 
-    app.set_step(1, "All Servers Live — Cold-Boot Your Jio STB");
+    app.set_step(1, "All Servers Live -- Cold-Boot Your Jio STB");
     app.log(
         "READY",
         "ok",
@@ -324,18 +335,18 @@ pub async fn run_provisioning_pipeline(family: StbFamily, app: Arc<AppState>) {
                             if app_diag.is_cancelled() {
                                 return;
                             }
-                            let (cwmp_inf, p5555, ipv6_leak) = app_diag
+                            let (cwmp_inf, p5555, ipv6_leak, patched_fw) = app_diag
                                 .inner
                                 .lock()
-                                .map(|st| (st.cwmp_connected, st.port5555_open, st.ipv6_leak_detected))
-                                .unwrap_or((false, false, false));
-                            if !cwmp_inf && !p5555 {
+                                .map(|st| (st.cwmp_connected, st.port5555_open, st.ipv6_leak_detected, st.patched_firmware_detected))
+                                .unwrap_or((false, false, false, false));
+                            if !cwmp_inf && !p5555 && !patched_fw {
                                 let mut hints = format!(
                                     "Self-Diagnostic: STB ({}) synced DNS/network check but has not sent TR-069 Inform after 45s. ",
                                     ip
                                 );
                                 if ipv6_leak {
-                                    hints.push_str("IPv6 DNS queries were detected — disable IPv6 on your router so queries cannot bypass ");
+                                    hints.push_str("IPv6 DNS queries were detected -- disable IPv6 on your router so queries cannot bypass ");
                                     hints.push_str(&host_str);
                                     hints.push_str(". ");
                                 }
@@ -345,6 +356,34 @@ pub async fn run_provisioning_pipeline(family: StbFamily, app: Arc<AppState>) {
                                 app_diag.log("DIAG", "warn", hints);
                             }
                         }));
+                    }
+                }
+            }
+            Ok(()) = patched_rx.changed() => {
+                if *patched_rx.borrow() {
+                    sleep(Duration::from_secs(4)).await;
+                    let (cwmp_inf, p5555, dns_hits, ntp_ok, http_ok) = app
+                        .inner
+                        .lock()
+                        .map(|st| (st.cwmp_connected, st.port5555_open, st.dns_spoof_count, st.ntp_synced, st.captive_passed))
+                        .unwrap_or((false, false, 0, false, false));
+                    if !cwmp_inf && !p5555 {
+                        app.abort_servers();
+                        cleanup_firewall_and_services();
+                        app.set_failure(
+                            "CWMP / Firmware",
+                            "Patched Firmware Detected (11.4.5+)",
+                            format!(
+                                "Your network, DNS, and NTP worked (DNS hits: {}, NTP synced: {}, Captive 204: {}), but the STB rejected BOTH JHS (eMudhra) and JMS (RILROOTCA) certificates on TR-069 port :8443 with SSL alert 48 (unknown ca).",
+                                dns_hits, ntp_ok, http_ok
+                            ),
+                            vec![
+                                "Stop cold-booting -- your network, DNS, and NTP setup already succeeded.",
+                                "Check Settings -> About on your STB for patched 11.4.5 (Nov 2026+) firmware, which blocks the eMudhra/RILROOTCA TR-069 unlock.",
+                                "SAFETY WARNING: Never flash v1 Amlogic USB Burning Tool / Android 9 images onto v2 JioOS 2.0 hardware (high brick risk).",
+                            ],
+                        );
+                        return;
                     }
                 }
             }
@@ -433,7 +472,7 @@ fn ensure_firewall_allow_rules(app: &Arc<AppState>) {
 
     #[cfg(target_os = "macos")]
     {
-        app.log("FW", "ok", "macOS host detected — ready to bind local ports");
+        app.log("FW", "ok", "macOS host detected -- ready to bind local ports");
     }
 }
 
@@ -472,7 +511,7 @@ fn acquire_dns_socket(host_ip: Ipv4Addr, app: &Arc<AppState>) -> Option<UdpSocke
         }
     }
 
-    app.log("DNS", "warn", "UDP :53 occupied — attempting automatic service eviction...");
+    app.log("DNS", "warn", "UDP :53 occupied -- attempting automatic service eviction...");
 
     #[cfg(target_os = "windows")]
     {

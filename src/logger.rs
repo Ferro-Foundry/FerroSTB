@@ -48,6 +48,7 @@ pub struct ProvisionSnapshot {
     pub port5555_open: bool,
     pub adb_authorized: bool,
     pub tls_rejection: Option<String>,
+    pub patched_firmware_detected: bool,
     pub current_step: u8, // 0..=5
     pub step_label: String,
     pub failure: Option<DiagnosticReport>,
@@ -79,6 +80,7 @@ pub struct InnerState {
     pub port5555_open: bool,
     pub adb_authorized: bool,
     pub tls_rejection: Option<String>,
+    pub patched_firmware_detected: bool,
     pub current_step: u8,
     pub step_label: String,
     pub failure: Option<DiagnosticReport>,
@@ -139,6 +141,7 @@ impl AppState {
                 port5555_open: false,
                 adb_authorized: false,
                 tls_rejection: None,
+                patched_firmware_detected: false,
                 current_step: 0,
                 step_label: "Ready to start".to_string(),
                 failure: None,
@@ -207,6 +210,7 @@ impl AppState {
             st.port5555_open = false;
             st.adb_authorized = false;
             st.tls_rejection = None;
+            st.patched_firmware_detected = false;
             st.current_step = 1;
             st.step_label = "Starting spoofing stack...".to_string();
             st.failure = None;
@@ -337,6 +341,12 @@ impl AppState {
         }
     }
 
+    pub fn set_patched_firmware_detected(&self) {
+        if let Ok(mut st) = self.inner.lock() {
+            st.patched_firmware_detected = true;
+        }
+    }
+
     pub fn snapshot(&self) -> ProvisionSnapshot {
         let st = self.inner.lock().unwrap();
         ProvisionSnapshot {
@@ -363,6 +373,7 @@ impl AppState {
             port5555_open: st.port5555_open,
             adb_authorized: st.adb_authorized,
             tls_rejection: st.tls_rejection.clone(),
+            patched_firmware_detected: st.patched_firmware_detected,
             current_step: st.current_step,
             step_label: st.step_label.clone(),
             failure: st.failure.clone(),

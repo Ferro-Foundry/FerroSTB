@@ -494,6 +494,7 @@ export component MainWindow inherits Window {
     in-out property <string> tele-display: "--";
     in-out property <string> tele-network: "--";
     in-out property <bool> tele-auto-poll: false;
+    in-out property <string> app-version: "v1.2.0 · Native Suite";
 
     callback refresh-telemetry();
     callback copy-provision-log();
@@ -579,7 +580,7 @@ export component MainWindow inherits Window {
                             font-weight: 700;
                         }
                         Text {
-                            text: "v1.2.0 · Native Suite";
+                            text: root.app-version;
                             color: #6b7280;
                             font-size: 11px;
                         }

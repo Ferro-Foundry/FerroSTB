@@ -15,6 +15,7 @@ pub async fn run_dns_server(
     let mut buf = [0u8; 512];
     let mut logged_domains: HashSet<String> = HashSet::new();
     let mut logged_ignored: HashSet<String> = HashSet::new();
+    let mut logged_host_domains: HashSet<String> = HashSet::new();
     let mut ipv6_warned = false;
 
     loop {
@@ -26,7 +27,9 @@ pub async fn run_dns_server(
             continue;
         }
 
-        if peer.ip() != IpAddr::V4(host_ip) && !peer.ip().is_loopback() {
+        let is_local_host = peer.ip() == IpAddr::V4(host_ip) || peer.ip().is_loopback();
+
+        if !is_local_host {
             let _ = stb_tx.send_if_modified(|curr| {
                 if curr.is_none() {
                     *curr = Some(peer.ip());
@@ -41,14 +44,14 @@ pub async fn run_dns_server(
         let (qname_raw, qtype) = parse_question(&buf[12..len]);
         let qname = qname_raw.to_ascii_lowercase();
 
-        if (qtype == 28 || qname.contains("-v6.")) && !ipv6_warned {
+        if !is_local_host && (qtype == 28 || qname.contains("-v6.")) && !ipv6_warned {
             ipv6_warned = true;
             app.set_ipv6_leak();
             app.log(
                 "DNS",
                 "warn",
                 format!(
-                    "IPv6 DNS query ('{}', type={}) detected from {} — disable IPv6 on router if ACS Inform stalls.",
+                    "IPv6 DNS query ('{}', type={}) detected from {} -- disable IPv6 on router if ACS Inform stalls.",
                     qname, qtype, peer.ip()
                 ),
             );
@@ -59,16 +62,26 @@ pub async fn run_dns_server(
         }
 
         if should_spoof(&qname) {
-            if let Ok(mut st) = app.inner.lock() {
-                st.dns_spoof_count += 1;
-            }
-            app.set_step(2, "STB DNS & Clock Sync Active");
-            if logged_domains.insert(qname.clone()) {
-                app.log(
-                    "DNS",
-                    "ok",
-                    format!("Spoofed '{}' -> {} (STB {})", qname, host_ip, peer.ip()),
-                );
+            if is_local_host {
+                if logged_host_domains.insert(qname.clone()) {
+                    app.log(
+                        "DNS",
+                        "info",
+                        format!("Spoofed '{}' -> {} (host {})", qname, host_ip, peer.ip()),
+                    );
+                }
+            } else {
+                if let Ok(mut st) = app.inner.lock() {
+                    st.dns_spoof_count += 1;
+                }
+                app.set_step(2, "STB DNS & Clock Sync Active");
+                if logged_domains.insert(qname.clone()) {
+                    app.log(
+                        "DNS",
+                        "ok",
+                        format!("Spoofed '{}' -> {} (STB {})", qname, host_ip, peer.ip()),
+                    );
+                }
             }
             if qtype == 1 {
                 if let Some(resp) = build_dns_response(&buf[..len], host_ip) {
@@ -78,7 +91,8 @@ pub async fn run_dns_server(
                 let _ = socket.send_to(&resp, peer).await;
             }
         } else {
-            if (qname.contains("jio") || qname.contains("iwedia") || qname.contains("bluebank"))
+            if !is_local_host
+                && (qname.contains("jio") || qname.contains("iwedia") || qname.contains("bluebank"))
                 && logged_ignored.insert(qname.clone())
             {
                 app.log(
